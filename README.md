@@ -1,6 +1,6 @@
 <div align="center">
 
-# 404 Rust Promo · VPS
+# AutoReward
 
 Ежедневная активация промокода через Chromium на своём сервере
 
