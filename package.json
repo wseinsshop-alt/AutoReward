@@ -1,0 +1,15 @@
+{
+  "name": "rust404-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Daily 404 Rust promo activation on a VPS",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node index.cjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
