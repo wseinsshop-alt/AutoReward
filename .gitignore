@@ -1,0 +1,7 @@
+node_modules/
+browser-profile/
+last-attempt.txt
+last-attempt.txt.tmp
+Xauthority
+.env
+*.log
