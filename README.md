@@ -38,16 +38,21 @@ bash install.sh
 
 ### Временная проверка
 
-Обнови AutoReward и выполни на VPS под `root`:
+Скачай свежую версию и запусти установку в тестовом режиме на VPS под `root`:
 
 ```bash
-install -d /run/systemd/system/rust404promo.service.d
-printf '[Service]\nEnvironment=PROMO_TEST_MODE=1\n' > /run/systemd/system/rust404promo.service.d/90-test.conf
-systemctl daemon-reload && systemctl restart rust404promo
+autoreward_dir=$(mktemp -d) &&
+git clone --depth 1 https://github.com/wseinsshop-alt/AutoReward.git "$autoreward_dir" &&
+bash "$autoreward_dir/install.sh" --test
+```
+
+Введи расписание, на которое хочешь вернуться после проверки, и подтверди установку через `yes`. Затем открой журнал:
+
+```bash
 journalctl -fu rust404promo
 ```
 
-Бот проверит доступность кнопки сразу после запуска и затем каждые две минуты. Нажатие возможно при активном входе через Steam. Если попытка сегодня уже записана, в журнале появится результат проверки без повторного нажатия. `Ctrl+C` закрывает просмотр журнала.
+В журнале появится строка «Тестовый режим. Проверка каждые 2 минуты». Бот проверит страницу сразу после запуска и затем каждые две минуты. Если магазин просит войти через Steam или пройти ручную проверку, открой Chromium через VNC. Если попытка сегодня уже записана, бот всё равно проверит доступность кнопки и сообщит результат. `Ctrl+C` закрывает просмотр журнала.
 
 Чтобы вернуться к обычному расписанию, выполни:
 
