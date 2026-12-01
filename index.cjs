@@ -24,6 +24,40 @@ function isPromoPage(page) {
   return url.origin === promoUrl.origin && url.pathname.replace(/\/$/, '') === promoUrl.pathname;
 }
 
+async function openPromoPage(page) {
+  try {
+    const response = await page.goto(promoUrl.href, { waitUntil: 'domcontentloaded' });
+    if (response?.ok()) return;
+    console.warn('Страница промокода: ' + (response ? 'HTTP ' + response.status() : 'нет ответа') + '.');
+  } catch (error) {
+    console.warn('Страница промокода не загрузилась (' + error.name + ').');
+  }
+  console.warn('Открой Chromium через VNC, чтобы проверить страницу.');
+}
+
+function createTestPageCheck(page) {
+  const navigation = page.locator('header, [role="banner"], nav');
+  const signIn = page.getByText(/^(?:войти(?:\s+(?:через|в)\s+steam)?|вход через steam)$/i)
+    .filter({ visible: true }).first();
+  const balance = navigation.getByText(/^(?:баланс\s*:?\s*)?\d[\d\s.,]*\s*(?:₽|руб\.?|RUB)$/i)
+    .filter({ visible: true }).first();
+  const accountName = /^(?:мой профиль|профиль|мой аккаунт|аккаунт|личный кабинет|выйти)$/i;
+  const account = navigation.getByRole('link', { name: accountName })
+    .or(navigation.getByRole('button', { name: accountName })).filter({ visible: true }).first();
+  const verification = page.getByText(/проверяем[,]?\s*что вы человек/i)
+    .filter({ visible: true }).first();
+
+  return async () => {
+    if (await verification.isVisible()) return 'магазин ждёт ручной проверки в Chromium.';
+    if (!isPromoPage(page)) return 'открой страницу промокода в Chromium.';
+    if (await signIn.isVisible()) return 'магазин просит войти через Steam.';
+    if (!await account.isVisible() && !await balance.isVisible()) {
+      return 'на странице не найден баланс или меню аккаунта. Проверь вход через Steam в Chromium.';
+    }
+    return null;
+  };
+}
+
 async function main() {
   const schedule = createSchedule();
   let lastAttempt = await loadLastAttempt();
@@ -33,25 +67,18 @@ async function main() {
 
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
-    const response = await page.goto(promoUrl.href, { waitUntil: 'domcontentloaded' });
-    if (!response || !response.ok()) {
-      const reason = response ? 'HTTP ' + response.status() : 'нет ответа';
-      throw new Error('Не удалось открыть страницу промокода (' + reason + ').');
-    }
+    await openPromoPage(page);
     if (process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
-    console.log('Страница открыта. При необходимости войди через Steam в браузере VPS.');
+    console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
     console.log(schedule.testMode
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
       : schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
 
-    const button = page.getByRole('button', { name: 'Использовать промокод', exact: true });
-    const header = page.locator('header, [role="banner"]');
-    const balance = header.getByText(/^\d[\d\s.,]*\s*(?:₽|руб\.?)$/i).filter({ visible: true }).first();
-    const signIn = header.getByText(/^(?:войти|войти через steam|вход через steam)$/i)
-      .filter({ visible: true }).first();
-    const hasSession = async () => isPromoPage(page) && await balance.isVisible() && !await signIn.isVisible();
+    const button = page.getByRole('button', { name: 'Использовать промокод', exact: true })
+      .filter({ visible: true });
+    const inspectTestPage = createTestPageCheck(page);
     let wasVisible = false;
     let lastWindow = null;
     let nextCheck = 0;
@@ -71,29 +98,33 @@ async function main() {
       }
       if (windowDate) nextCheck = now + schedule.interval * 60_000;
 
-      const signedIn = !schedule.testMode || await hasSession();
-      const isVisible = signedIn && isPromoPage(page) && await button.count() === 1 && await button.isVisible();
+      const pageProblem = schedule.testMode ? await inspectTestPage() : null;
+      if (pageProblem) {
+        console.log('Проверка: ' + pageProblem);
+        await delay(5000);
+        continue;
+      }
+
+      const buttonCount = isPromoPage(page) ? await button.count() : 0;
+      const isVisible = buttonCount === 1;
       if (isVisible && !wasVisible && !windowDate) {
         console.log('Кнопка найдена. Ожидание окна запуска.');
       }
       wasVisible = isVisible;
 
-      const canClick = windowDate && lastAttempt !== windowDate && isVisible &&
+      const canClick = windowDate && isVisible &&
         await button.click({ trial: true, timeout: 1000 }).then(() => true, () => false);
 
       if (schedule.testMode) {
-        if (!signedIn) {
-          console.log('Проверка: вход через Steam не подтверждён.');
-        } else if (lastAttempt === windowDate) {
-          console.log('Проверка: вход подтверждён. Попытка за ' + windowDate + ' уже записана.');
-        } else if (!canClick) {
-          console.log('Проверка: вход подтверждён. Кнопка пока недоступна.');
-        }
+        const status = canClick ? 'кнопка доступна.'
+          : buttonCount > 1 ? 'найдено несколько видимых кнопок.'
+          : 'кнопка пока недоступна.';
+        const attempted = lastAttempt === windowDate ? ' Попытка за ' + windowDate + ' уже записана.' : '';
+        console.log('Проверка: ' + status + attempted);
       }
 
-      if (canClick &&
-          (!schedule.testMode || await hasSession()) &&
-          schedule.currentWindow() === windowDate) {
+      if (canClick && lastAttempt !== windowDate && isPromoPage(page) &&
+          (!schedule.testMode || !await inspectTestPage()) && schedule.currentWindow() === windowDate) {
         // Record the attempt before clicking so a restart cannot silently repeat it.
         await writeFile(temporaryAttemptFile, windowDate + '\n', { mode: 0o600 });
         await rename(temporaryAttemptFile, attemptFile);

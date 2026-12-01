@@ -7,6 +7,7 @@ data_dir=/var/lib/rust404promo
 node_dir=/opt/rust404-node
 app_dir=/opt/rust404-promo
 unit_path="/etc/systemd/system/$service.service"
+test_override="/run/systemd/system/$service.service.d/90-test.conf"
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 fail() {
@@ -24,6 +25,13 @@ prompt() {
   IFS= read -r answer || fail 'Ввод прерван.'
   printf '%s' "${answer:-$2}"
 }
+
+test_mode=false
+case "$#:$*" in
+  0:) ;;
+  1:--test) test_mode=true ;;
+  *) fail 'Использование: bash install.sh [--test]' ;;
+esac
 
 [[ $EUID == 0 ]] || fail 'Запусти установщик через sudo bash install.sh.'
 [[ -f /etc/os-release && -d /run/systemd/system ]] ||
@@ -88,6 +96,9 @@ done
 
 printf '\nНастройки службы\n  Служба              %s\n  Начало              %s (%s)\n  Ожидание кнопки     %s мин.\n  Интервал проверок   %s мин.\n\n' \
   "$service" "$time" "$zone" "$window" "$interval"
+if [[ $test_mode == true ]]; then
+  printf 'Тестовый режим: проверка каждые 2 минуты.\n'
+fi
 if [[ -f "$unit_path" ]]; then
   printf 'Существующая служба будет перезапущена. Профиль браузера и журнал попытки сохранятся.\n'
 fi
@@ -193,6 +204,12 @@ previous_release="$(readlink "$app_dir/current" || true)"
 if [[ -f "$unit_path" ]]; then
   cp -- "$unit_path" "$downloads/previous.service"
 fi
+if [[ $test_mode == true ]]; then
+  if [[ -f "$test_override" ]]; then
+    cp -- "$test_override" "$downloads/previous-test.conf"
+  fi
+  printf '[Service]\nEnvironment=PROMO_TEST_MODE=1\n' > "$downloads/test.conf"
+fi
 
 switch_release() {
   local target="$1"
@@ -206,6 +223,9 @@ switch_release() {
 switch_release "$release"
 keep_release=true
 start_service() {
+  if [[ $test_mode == true ]]; then
+    install -D -m 0644 "$downloads/test.conf" "$test_override" || return 1
+  fi
   install -m 0644 "$downloads/new.service" "$unit_path" &&
     systemctl daemon-reload &&
     systemctl restart "$service.service" &&
@@ -215,6 +235,13 @@ start_service() {
 
 if ! start_service; then
   systemctl stop "$service.service" || true
+  if [[ $test_mode == true ]]; then
+    if [[ -f "$downloads/previous-test.conf" ]]; then
+      install -D -m 0644 "$downloads/previous-test.conf" "$test_override"
+    else
+      rm -f -- "$test_override"
+    fi
+  fi
   if [[ -n $previous_release ]]; then
     switch_release "$previous_release"
   else
@@ -235,5 +262,8 @@ fi
 
 printf '\nГотово. Служба %s запущена и добавлена в автозагрузку.\n' "$service"
 printf 'Расписание: %s (%s), окно %s мин., интервал %s мин.\n' "$time" "$zone" "$window" "$interval"
+if [[ -f "$test_override" ]]; then
+  printf 'Временный режим включён. Проверки каждые 2 минуты.\n'
+fi
 printf '\nПервый вход через SSH-туннель:\n  sudo bash %s/current/vnc-login.sh\n' "$app_dir"
 printf '\nЖурнал службы:\n  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"
