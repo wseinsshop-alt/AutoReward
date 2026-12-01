@@ -9,11 +9,12 @@ function boundedNumber(label, raw, min, max) {
 }
 
 function createSchedule(env = process.env) {
+  const testMode = env.PROMO_TEST_MODE === '1';
   const timeZone = env.PROMO_TIME_ZONE ?? 'Europe/Moscow';
   const hour = boundedNumber('PROMO_HOUR', env.PROMO_HOUR ?? '03', 0, 23);
   const minute = boundedNumber('PROMO_MINUTE', env.PROMO_MINUTE ?? '01', 0, 59);
   const duration = boundedNumber('PROMO_WINDOW_MINUTES', env.PROMO_WINDOW_MINUTES ?? '9', 1, 120);
-  const interval = boundedNumber('PROMO_INTERVAL_MINUTES', env.PROMO_INTERVAL_MINUTES ?? '2', 1, 120);
+  const interval = testMode ? 2 : boundedNumber('PROMO_INTERVAL_MINUTES', env.PROMO_INTERVAL_MINUTES ?? '2', 1, 120);
   const start = hour * 60 + minute;
   const end = start + duration;
   const time = [hour, minute].map((part) => String(part).padStart(2, '0')).join(':');
@@ -28,6 +29,7 @@ function createSchedule(env = process.env) {
   });
 
   return {
+    testMode,
     time,
     timeZone,
     duration,
@@ -37,12 +39,12 @@ function createSchedule(env = process.env) {
         formatter.formatToParts(date).map(({ type, value }) => [type, value]),
       );
       const nowMinute = Number(now.hour) * 60 + Number(now.minute);
-      if (start <= nowMinute && nowMinute < end) {
-        return [now.year, now.month, now.day].join('-');
-      }
       if (end > MINUTES_PER_DAY && nowMinute < end - MINUTES_PER_DAY) {
         const previousDay = Date.UTC(Number(now.year), Number(now.month) - 1, Number(now.day) - 1);
         return new Date(previousDay).toISOString().slice(0, 10);
+      }
+      if (testMode || (start <= nowMinute && nowMinute < end)) {
+        return [now.year, now.month, now.day].join('-');
       }
       return null;
     },
