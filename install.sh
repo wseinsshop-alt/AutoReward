@@ -166,7 +166,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=90s
 User=$service
 WorkingDirectory=$data_dir
 Environment=HOME=$data_dir
@@ -207,7 +209,6 @@ start_service() {
   install -m 0644 "$downloads/new.service" "$unit_path" &&
     systemctl daemon-reload &&
     systemctl restart "$service.service" &&
-    sleep 3 &&
     systemctl is-active --quiet "$service.service" &&
     systemctl enable "$service.service"
 }

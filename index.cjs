@@ -1,8 +1,11 @@
 const { chromium } = require('playwright');
+const { execFile } = require('node:child_process');
 const { readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 const { createSchedule } = require('./schedule.cjs');
 
+const runFile = promisify(execFile);
 const promoUrl = new URL('https://store.404rust.ru/promo');
 const attemptFile = 'last-attempt.txt';
 const temporaryAttemptFile = attemptFile + '.tmp';
@@ -25,7 +28,14 @@ async function main() {
 
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
-    await page.goto(promoUrl.href, { waitUntil: 'domcontentloaded' });
+    const response = await page.goto(promoUrl.href, { waitUntil: 'domcontentloaded' });
+    if (!response || !response.ok()) {
+      const reason = response ? 'HTTP ' + response.status() : 'нет ответа';
+      throw new Error('Не удалось открыть страницу промокода (' + reason + ').');
+    }
+    if (process.env.NOTIFY_SOCKET) {
+      await runFile('/usr/bin/systemd-notify', ['--ready']);
+    }
     console.log('Страница открыта. При необходимости войди через Steam в браузере VPS.');
     console.log(schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
 
