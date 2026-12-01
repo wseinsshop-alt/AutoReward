@@ -53,3 +53,16 @@ test('the check interval is configurable in whole minutes', () => {
   assert.equal(createSchedule({ PROMO_INTERVAL_MINUTES: '7' }).interval, 7);
   assert.throws(() => createSchedule({ PROMO_INTERVAL_MINUTES: '0' }), /PROMO_INTERVAL_MINUTES/);
 });
+
+test('test mode checks every two minutes outside the configured window', () => {
+  const env = { PROMO_INTERVAL_MINUTES: '7' };
+  const afterWindow = new Date('2026-12-01T10:00:00Z');
+  const testSchedule = createSchedule({ ...env, PROMO_TEST_MODE: '1' });
+
+  assert.equal(testSchedule.interval, 2);
+  assert.equal(testSchedule.currentWindow(afterWindow), '2026-12-01');
+
+  const normalSchedule = createSchedule(env);
+  assert.equal(normalSchedule.interval, 7);
+  assert.equal(normalSchedule.currentWindow(afterWindow), null);
+});

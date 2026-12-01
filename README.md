@@ -36,6 +36,28 @@ bash install.sh
 
 Для смены настроек или обновления запусти `git pull --ff-only && bash install.sh` из папки, куда скачал репозиторий. Введи нужное расписание заново. Профиль Chromium и запись о последней попытке сохраняются при переустановке.
 
+### Временная проверка
+
+Обнови AutoReward и выполни на VPS под `root`:
+
+```bash
+install -d /run/systemd/system/rust404promo.service.d
+printf '[Service]\nEnvironment=PROMO_TEST_MODE=1\n' > /run/systemd/system/rust404promo.service.d/90-test.conf
+systemctl daemon-reload && systemctl restart rust404promo
+journalctl -fu rust404promo
+```
+
+Бот проверит доступность кнопки сразу после запуска и затем каждые две минуты. Нажатие возможно при активном входе через Steam. Если попытка сегодня уже записана, в журнале появится результат проверки без повторного нажатия. `Ctrl+C` закрывает просмотр журнала.
+
+Чтобы вернуться к обычному расписанию, выполни:
+
+```bash
+rm -f /run/systemd/system/rust404promo.service.d/90-test.conf
+systemctl daemon-reload && systemctl restart rust404promo
+```
+
+При перезагрузке VPS временная настройка удаляется автоматически.
+
 ## Вход через Steam
 
 1. На домашнем компьютере открой PowerShell или терминал. Подставь адрес своего VPS вместо `SERVER_IP`:
