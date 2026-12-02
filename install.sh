@@ -26,11 +26,19 @@ prompt() {
   printf '%s' "${answer:-$2}"
 }
 
+usage() {
+  printf '%s\n' 'Использование: sudo bash install.sh [--test]' \
+    'Без параметров — установка или обновление с обычным расписанием.' \
+    '--test — временные проверки каждые две минуты. Возможна дневная попытка активации.' \
+    'Enter в вопросах расписания сохраняет показанные значения.'
+}
+
 test_mode=false
 case "$#:$*" in
   0:) ;;
   1:--test) test_mode=true ;;
-  *) fail 'Использование: bash install.sh [--test]' ;;
+  1:--help|1:-h) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
 esac
 
 [[ $EUID == 0 ]] || fail 'Запусти установщик через sudo bash install.sh.'
@@ -54,9 +62,43 @@ for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
 
-printf '\n404 Rust Promo\nУстановка службы на VPS\n\n'
+saved_setting() {
+  local value=''
+  if [[ -f $unit_path ]]; then
+    value="$(sed -n "s/^Environment=$1=//p" "$unit_path" | tail -n 1)"
+  fi
+  printf '%s' "${value:-$2}"
+}
+
+saved_hour="$(saved_setting PROMO_HOUR 03)"
+saved_minute="$(saved_setting PROMO_MINUTE 01)"
+default_time=03:01
+if [[ $saved_hour =~ ^([01][0-9]|2[0-3])$ && $saved_minute =~ ^[0-5][0-9]$ ]]; then
+  default_time="$saved_hour:$saved_minute"
+fi
+
+valid_zone() {
+  [[ $1 =~ ^[A-Za-z][A-Za-z0-9_+/-]*$ && $1 != posix/* && $1 != right/* &&
+     $1 != localtime && $1 != posixrules ]] &&
+    { [[ ! -d /usr/share/zoneinfo ]] ||
+      { [[ -f "/usr/share/zoneinfo/$1" ]] && [[ $(head -c 4 "/usr/share/zoneinfo/$1") == TZif ]]; }; }
+}
+
+valid_minutes() {
+  [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] && (( $1 <= 120 ))
+}
+
+default_zone="$(saved_setting PROMO_TIME_ZONE Europe/Moscow)"
+valid_zone "$default_zone" || default_zone=Europe/Moscow
+default_window="$(saved_setting PROMO_WINDOW_MINUTES 9)"
+valid_minutes "$default_window" || default_window=9
+default_interval="$(saved_setting PROMO_INTERVAL_MINUTES 2)"
+valid_minutes "$default_interval" || default_interval=2
+
+printf '\nAutoReward для 404 Rust\nУстановка службы на VPS\n'
+printf 'Нажимай Enter, чтобы оставить значение в квадратных скобках.\n\n'
 while true; do
-  time="$(prompt 'Время начала в формате ЧЧ:ММ' '03:01')"
+  time="$(prompt 'Время первой проверки в формате ЧЧ:ММ' "$default_time")" || exit 1
   if [[ $time =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]]; then
     hour="${BASH_REMATCH[1]}"
     minute="${BASH_REMATCH[2]}"
@@ -66,29 +108,24 @@ while true; do
 done
 
 while true; do
-  zone="$(prompt 'Часовой пояс IANA' 'Europe/Moscow')"
-  if [[ $zone =~ ^[A-Za-z][A-Za-z0-9_+/-]*$ &&
-        $zone != posix/* && $zone != right/* &&
-        $zone != localtime && $zone != posixrules ]] &&
-     { [[ ! -d /usr/share/zoneinfo ]] ||
-       { [[ -f "/usr/share/zoneinfo/$zone" ]] &&
-         [[ $(head -c 4 "/usr/share/zoneinfo/$zone") == TZif ]]; }; }; then
+  zone="$(prompt 'Часовой пояс, например Europe/Moscow или Etc/UTC' "$default_zone")" || exit 1
+  if valid_zone "$zone"; then
     break
   fi
   printf 'Часовой пояс не найден. Примеры: Europe/Moscow, Etc/UTC.\n' >&2
 done
 
 while true; do
-  window="$(prompt 'Сколько минут ждать появления кнопки' '9')"
-  if [[ $window =~ ^[1-9][0-9]{0,2}$ ]] && (( window <= 120 )); then
+  window="$(prompt 'Сколько минут продолжать проверки после начала' "$default_window")" || exit 1
+  if valid_minutes "$window"; then
     break
   fi
   printf 'Введи число от 1 до 120.\n' >&2
 done
 
 while true; do
-  interval="$(prompt 'Интервал между проверками кнопки в минутах' '2')"
-  if [[ $interval =~ ^[1-9][0-9]{0,2}$ ]] && (( interval <= 120 )); then
+  interval="$(prompt 'Пауза между проверками в минутах' "$default_interval")" || exit 1
+  if valid_minutes "$interval"; then
     break
   fi
   printf 'Введи число от 1 до 120.\n' >&2
@@ -102,7 +139,7 @@ fi
 if [[ -f "$unit_path" ]]; then
   printf 'Существующая служба будет перезапущена. Профиль браузера и журнал попытки сохранятся.\n'
 fi
-answer="$(prompt 'Установить и запустить? Введи yes или да' 'нет')"
+answer="$(prompt 'Установить и запустить? Введи yes или да' 'нет')" || exit 1
 case "${answer,,}" in
   y|yes|д|да) ;;
   *) printf 'Установка отменена.\n'; exit 0 ;;
@@ -204,10 +241,10 @@ previous_release="$(readlink "$app_dir/current" || true)"
 if [[ -f "$unit_path" ]]; then
   cp -- "$unit_path" "$downloads/previous.service"
 fi
+if [[ -f "$test_override" ]]; then
+  cp -- "$test_override" "$downloads/previous-test.conf"
+fi
 if [[ $test_mode == true ]]; then
-  if [[ -f "$test_override" ]]; then
-    cp -- "$test_override" "$downloads/previous-test.conf"
-  fi
   printf '[Service]\nEnvironment=PROMO_TEST_MODE=1\n' > "$downloads/test.conf"
 fi
 
@@ -225,6 +262,8 @@ keep_release=true
 start_service() {
   if [[ $test_mode == true ]]; then
     install -D -m 0644 "$downloads/test.conf" "$test_override" || return 1
+  else
+    rm -f -- "$test_override" || return 1
   fi
   install -m 0644 "$downloads/new.service" "$unit_path" &&
     systemctl daemon-reload &&
@@ -235,12 +274,10 @@ start_service() {
 
 if ! start_service; then
   systemctl stop "$service.service" || true
-  if [[ $test_mode == true ]]; then
-    if [[ -f "$downloads/previous-test.conf" ]]; then
-      install -D -m 0644 "$downloads/previous-test.conf" "$test_override"
-    else
-      rm -f -- "$test_override"
-    fi
+  if [[ -f "$downloads/previous-test.conf" ]]; then
+    install -D -m 0644 "$downloads/previous-test.conf" "$test_override"
+  else
+    rm -f -- "$test_override"
   fi
   if [[ -n $previous_release ]]; then
     switch_release "$previous_release"
