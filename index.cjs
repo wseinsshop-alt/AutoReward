@@ -32,7 +32,10 @@ function timedOutBeforeInput(error) {
   return /^\s*- waiting for /m.test(actionLog) && !actionLog.includes('performing click action');
 }
 
-async function claimPromo({ button, windowDate, lastAttempt, stillEligible, recordAttempt = saveLastAttempt }) {
+async function claimPromo({
+  button, windowDate, lastAttempt, stillEligible,
+  readAlreadyActivated = async () => false, recordAttempt = saveLastAttempt,
+}) {
   // Record before clicking so a restart after input cannot repeat the attempt.
   await recordAttempt(windowDate);
   if (!await stillEligible()) {
@@ -42,7 +45,6 @@ async function claimPromo({ button, windowDate, lastAttempt, stillEligible, reco
 
   try {
     await button.click({ timeout: 5000 });
-    console.log(windowDate + ': кнопка нажата. Начисление проверь по балансу.');
   } catch (error) {
     if (timedOutBeforeInput(error)) {
       await recordAttempt(lastAttempt);
@@ -50,7 +52,14 @@ async function claimPromo({ button, windowDate, lastAttempt, stillEligible, reco
       return lastAttempt;
     }
     console.error(windowDate + ': нажатие не подтверждено (' + error.name + '). Проверь баланс в магазине.');
+    return windowDate;
   }
+
+  console.log(windowDate + ': кнопка нажата.');
+  const alreadyActivated = await readAlreadyActivated().catch(() => false);
+  console.log(windowDate + ': ' + (alreadyActivated
+    ? 'магазин показывает «Сегодня код уже активирован».'
+    : 'проверь начисление по балансу.'));
   return windowDate;
 }
 
@@ -106,6 +115,13 @@ async function main() {
 
     const button = page.getByRole('button', { name: /^использовать\s+промокод$/i })
       .filter({ visible: true });
+    const alreadyActivated = page.getByText(/^сегодня\s+код\s+уже\s+активирован(?=[\s.!]|$)/i)
+      .filter({ visible: true }).first();
+    const readAlreadyActivated = async () => {
+      if (!isPromoPage(page)) return false;
+      await alreadyActivated.waitFor({ state: 'visible', timeout: 5000 });
+      return isPromoPage(page);
+    };
     const inspectPage = createPageCheck(page);
     let wasVisible = false;
     let lastWindow = null;
@@ -158,7 +174,7 @@ async function main() {
 
       if (canClick && lastAttempt !== windowDate && schedule.currentWindow() === windowDate) {
         lastAttempt = await claimPromo({
-          button, windowDate, lastAttempt,
+          button, windowDate, lastAttempt, readAlreadyActivated,
           stillEligible: async () => !await inspectPage() && schedule.currentWindow() === windowDate,
         });
       }

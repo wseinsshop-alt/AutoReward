@@ -58,3 +58,29 @@ test('a closed window or newly requested verification releases an unused attempt
   assert.equal(await claimPromo(options), previous);
   assert.deepEqual(writes, [today, previous]);
 });
+
+test('the already activated status is logged after the click and keeps the daily attempt', async (t) => {
+  const messages = [];
+  const { writes, options } = prepareClaim(async () => { messages.push('click'); });
+  t.mock.method(console, 'log', (message) => { messages.push(message); });
+  options.readAlreadyActivated = async () => true;
+
+  assert.equal(await claimPromo(options), today);
+  assert.deepEqual(writes, [today]);
+  assert.deepEqual(messages, [
+    'click',
+    today + ': кнопка нажата.',
+    today + ': магазин показывает «Сегодня код уже активирован».',
+  ]);
+});
+
+test('waiting for the store notice can time out without undoing a confirmed click', async (t) => {
+  const messages = [];
+  const { writes, options } = prepareClaim(async () => {});
+  t.mock.method(console, 'log', (message) => { messages.push(message); });
+  options.readAlreadyActivated = async () => { throw new errors.TimeoutError('No notice appeared'); };
+
+  assert.equal(await claimPromo(options), today);
+  assert.deepEqual(writes, [today]);
+  assert.deepEqual(messages, [today + ': кнопка нажата.', today + ': проверь начисление по балансу.']);
+});
