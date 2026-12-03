@@ -19,6 +19,24 @@ stage() {
   printf '\n[%s/4] %s\n' "$1" "$2"
 }
 
+banner() {
+  local color='' reset=''
+  if [[ -t 1 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
+    color=$'\033[1;36m'
+    reset=$'\033[0m'
+  fi
+  printf '\n%s' "$color"
+  cat <<'BANNER'
+    _  _    ___    _  _
+   | || |  / _ \  | || |
+   | || |_| | | | | || |_
+   |__   _| |_| | |__   _|
+      |_|  \___/     |_|
+       A U T O R E W A R D
+BANNER
+  printf '%s\n' "$reset"
+}
+
 prompt() {
   local answer
   printf '%s [%s]: ' "$1" "$2" >&2
@@ -95,8 +113,9 @@ valid_minutes "$default_window" || default_window=9
 default_interval="$(saved_setting PROMO_INTERVAL_MINUTES 2)"
 valid_minutes "$default_interval" || default_interval=2
 
-printf '\nAutoReward для 404 Rust\nУстановка службы на VPS\n'
-printf 'Нажимай Enter, чтобы оставить значение в квадратных скобках.\n\n'
+banner
+printf 'Установка AutoReward на VPS\n'
+printf 'Нажми Enter, чтобы оставить значение в квадратных скобках.\n\n'
 while true; do
   time="$(prompt 'Время первой проверки в формате ЧЧ:ММ' "$default_time")" || exit 1
   if [[ $time =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]]; then
@@ -152,7 +171,7 @@ flock -n 9 || fail 'Другой экземпляр установщика уж�
 stage 1 'Установка системных пакетов'
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 apt-get update
-apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc
+apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify
 
 downloads="$(mktemp -d)"
 release=''
@@ -302,5 +321,9 @@ printf 'Расписание: %s (%s), окно %s мин., интервал %s 
 if [[ -f "$test_override" ]]; then
   printf 'Временный режим включён. Проверки каждые 2 минуты.\n'
 fi
-printf '\nПервый вход через SSH-туннель:\n  sudo bash %s/current/vnc-login.sh\n' "$app_dir"
+printf '\nПервый вход в Steam\n'
+printf 'На своём компьютере открой PowerShell или терминал. Подставь IP своего VPS вместо SERVER_IP.\n'
+printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
+printf 'Если входишь под другим пользователем, укажи его вместо root и добавь sudo перед bash.\n'
+printf 'Задай временный пароль и открой в браузере ссылку, которую покажет помощник.\n'
 printf '\nЖурнал службы:\n  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"

@@ -1,0 +1,60 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { errors } = require('playwright');
+const { claimPromo } = require('../index.cjs');
+
+const previous = '2026-12-02';
+const today = '2026-12-03';
+
+function prepareClaim(click) {
+  const writes = [];
+  return {
+    writes,
+    options: {
+      button: { click },
+      windowDate: today,
+      lastAttempt: previous,
+      stillEligible: async () => true,
+      recordAttempt: async (date) => { writes.push(date); },
+    },
+  };
+}
+
+function timeout(...lines) {
+  return new errors.TimeoutError('Timeout 5000ms exceeded.\nCall log:\n' + lines.join('\n'));
+}
+
+test('a button covered after the trial still gets another scheduled attempt', async () => {
+  const { writes, options } = prepareClaim(async () => {
+    assert.deepEqual(writes, [today]);
+    throw timeout('\x1b[2m  - waiting for getByRole(\'button\')\x1b[22m', '    - overlay intercepts pointer events');
+  });
+
+  assert.equal(await claimPromo(options), previous);
+  assert.deepEqual(writes, [today, previous]);
+
+  options.button.click = async () => { assert.deepEqual(writes, [today, previous, today]); };
+  assert.equal(await claimPromo(options), today);
+  assert.deepEqual(writes, [today, previous, today]);
+});
+
+test('a timeout after mouse input keeps the recorded attempt', async () => {
+  const { writes, options } = prepareClaim(async () => {
+    throw timeout('  - waiting for getByRole(\'button\')', '    - performing click action', '    - waiting for scheduled navigations to finish');
+  });
+  assert.equal(await claimPromo(options), today);
+  assert.deepEqual(writes, [today]);
+});
+
+test('an unclassified click failure keeps the recorded attempt', async () => {
+  const { writes, options } = prepareClaim(async () => { throw new Error('browser disconnected'); });
+  assert.equal(await claimPromo(options), today);
+  assert.deepEqual(writes, [today]);
+});
+
+test('a closed window or newly requested verification releases an unused attempt', async () => {
+  const { writes, options } = prepareClaim(async () => { assert.fail('Unexpected click'); });
+  options.stillEligible = async () => false;
+  assert.equal(await claimPromo(options), previous);
+  assert.deepEqual(writes, [today, previous]);
+});
