@@ -8,19 +8,40 @@ auth_file="$data_dir/Xauthority"
 web_root=/usr/share/novnc
 web_port=6080
 vnc_port=15901
+rule='────────────────────────────────────────────────────────'
+cyan=''
+red=''
+reset=''
+if [[ -t 1 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
+  cyan=$'\033[1;36m'
+  red=$'\033[1;31m'
+  reset=$'\033[0m'
+fi
+
+section() {
+  printf '\n%s%s\n  %s%s\n' "$cyan" "$rule" "$1" "$reset"
+}
 
 fail() {
-  printf '%s\n' "$1" >&2
+  {
+    printf '\n%s%s\n  Ошибка%s\n' "$red" "$rule" "$reset"
+    printf '  %s\n' "$@"
+    printf '\n'
+  } >&2
   exit 1
 }
 
 tiger=false
+mode='Браузер через SSH'
 case "$#:$*" in
   0:) ;;
-  1:--tiger) tiger=true ;;
+  1:--tiger) tiger=true; mode='TigerVNC через SSH' ;;
   1:--help|1:-h) printf '%s\n' 'Использование: sudo bash vnc-login.sh [--tiger]'; exit 0 ;;
   *) fail 'Использование: sudo bash vnc-login.sh [--tiger]' ;;
 esac
+
+section 'AutoReward · Вход в Steam'
+printf '  %s\n' "$mode"
 
 [[ $EUID == 0 ]] || fail 'Запусти помощник через sudo bash.'
 command -v x11vnc >/dev/null || fail 'Запусти install.sh, чтобы установить x11vnc.'
@@ -29,7 +50,8 @@ if [[ $tiger == false ]] && { ! command -v websockify >/dev/null || [[ ! -r $web
 fi
 
 if ! systemctl is-active --quiet "$service.service" || [[ ! -s $auth_file ]]; then
-  fail "Графический сеанс ещё не готов. Проверь: journalctl -u $service -n 30 --no-pager"
+  fail 'Графический сеанс ещё не готов. Проверь журнал.' \
+    "journalctl -u $service -n 30 --no-pager"
 fi
 
 umask 077
@@ -64,10 +86,14 @@ password_file="$session_dir/auth/passwd"
 vnc_log="$session_dir/x11vnc.log"
 web_log="$session_dir/websockify.log"
 
-printf 'Введи временный пароль из 8 латинских букв и цифр дважды. На вопрос Write password нажми Enter.\n'
+section '1/3 · Временный пароль'
+printf '  %s\n' 'Придумай пароль из 8 латинских букв и цифр.' \
+  'Введи его дважды. На вопрос Write password нажми Enter.'
 runuser -u "$service" -- x11vnc -storepasswd "$password_file" || fail 'Временный пароль не создан.'
 [[ -s $password_file ]] || fail 'Временный пароль не создан.'
 
+section '2/3 · Запуск подключения'
+printf '  %s\n' 'Дождись сообщения «Подключение готово».'
 runuser -u "$service" -- x11vnc -norc -display :99 -auth "$auth_file" \
   -localhost -listen 127.0.0.1 -no6 -rfbport "$vnc_port" -rfbauth "$password_file" \
   -forever -noshm >"$vnc_log" 2>&1 9>&- &
@@ -101,13 +127,17 @@ if [[ $ready == false ]]; then
   fail 'Не удалось открыть сеанс входа. Проверь сообщения выше.'
 fi
 
+section '3/3 · Подключение готово'
 if [[ $tiger == true ]]; then
-  printf '\nВведи в TigerVNC на своём компьютере\n  127.0.0.1::15900\n'
+  printf '  В TigerVNC на своём компьютере введи адрес с двумя двоеточиями\n\n'
+  printf '    %s127.0.0.1::15900%s\n' "$cyan" "$reset"
 else
-  printf '\nОткрой в браузере на своём компьютере\n'
-  printf '  http://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale\n'
+  printf '  Открой адрес в браузере на своём компьютере\n\n'
+  printf '    %shttp://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale%s\n' "$cyan" "$reset"
 fi
-printf 'Введи временный пароль. После входа в Steam закрой просмотр и нажми здесь Ctrl+C.\n\n'
+printf '\n  %s\n' 'Для подключения используй временный пароль. Оставь окно SSH открытым.' \
+  'После входа в Steam закрой просмотр и нажми здесь Ctrl+C.'
+printf '%s%s%s\n\n' "$cyan" "$rule" "$reset"
 
 wait -n "${pids[@]}" || true
 tail -n 8 "${logs[@]}" >&2
