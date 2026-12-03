@@ -10,38 +10,61 @@ unit_path="/etc/systemd/system/$service.service"
 test_override="/run/systemd/system/$service.service.d/90-test.conf"
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+rule='────────────────────────────────────────────────────────'
+accent='' bold='' green='' red='' reset=''
+if [[ -t 1 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
+  accent=$'\033[1;36m'
+  bold=$'\033[1m'
+  green=$'\033[1;32m'
+  red=$'\033[1;31m'
+  reset=$'\033[0m'
+fi
+
 fail() {
-  printf '\nОшибка установки. %s\n' "$1" >&2
+  printf '\n%sОшибка установки%s\n  %s\n' "$red" "$reset" "$1" >&2
   exit 1
 }
 
+section() {
+  printf '\n%s%s%s\n  %s%s%s\n%s%s%s\n\n' \
+    "$accent" "$rule" "$reset" "$bold" "$1" "$reset" "$accent" "$rule" "$reset"
+}
+
 stage() {
-  printf '\n[%s/4] %s\n' "$1" "$2"
+  section "$1/4 · $2"
+}
+
+done_message() {
+  printf '\n  %s[OK]%s %s\n' "$green" "$reset" "$1"
 }
 
 banner() {
-  local color='' reset=''
-  if [[ -t 1 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
-    color=$'\033[1;36m'
-    reset=$'\033[0m'
-  fi
-  printf '\n%s' "$color"
+  printf '\n%s%s\n' "$accent" "$rule"
   cat <<'BANNER'
-    _  _    ___    _  _
-   | || |  / _ \  | || |
-   | || |_| | | | | || |_
-   |__   _| |_| | |__   _|
-      |_|  \___/     |_|
-       A U T O R E W A R D
+      _  _    ___    _  _               *        .
+     | || |  / _ \  | || |        .
+     | || |_| | | | | || |_                   +
+     |__   _| |_| | |__   _|         +
+        |_|  \___/     |_|                    .
 BANNER
-  printf '%s\n' "$reset"
+  printf '%s\n  %sAutoReward%s · Установка на VPS\n%s%s%s\n' \
+    "$reset" "$bold" "$reset" "$accent" "$rule" "$reset"
 }
 
 prompt() {
   local answer
-  printf '%s [%s]: ' "$1" "$2" >&2
+  printf '  %s [%s] > ' "$1" "$2" >&2
   IFS= read -r answer || fail 'Ввод прерван.'
-  printf '%s' "${answer:-$2}"
+  answer="${answer:-$2}"
+  if [[ ! -t 0 ]]; then
+    printf '%s\n' "$answer" >&2
+  fi
+  printf '%s' "$answer"
+}
+
+schedule_summary() {
+  printf '  Время старта      %s\n  Часовой пояс      %s\n  Окно проверок     %s мин.\n  Интервал          %s мин.\n' \
+    "$time" "$zone" "$window" "$interval"
 }
 
 usage() {
@@ -114,54 +137,55 @@ default_interval="$(saved_setting PROMO_INTERVAL_MINUTES 2)"
 valid_minutes "$default_interval" || default_interval=2
 
 banner
-printf 'Установка AutoReward на VPS\n'
-printf 'Нажми Enter, чтобы оставить значение в квадратных скобках.\n\n'
+section 'Настройка расписания'
+printf '  Enter оставляет значение в квадратных скобках.\n\n'
 while true; do
-  time="$(prompt 'Время первой проверки в формате ЧЧ:ММ' "$default_time")" || exit 1
+  time="$(prompt 'Время старта (ЧЧ:ММ)' "$default_time")" || exit 1
   if [[ $time =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]]; then
     hour="${BASH_REMATCH[1]}"
     minute="${BASH_REMATCH[2]}"
     break
   fi
-  printf 'Введи время от 00:00 до 23:59.\n' >&2
+  printf '    Введи время от 00:00 до 23:59.\n' >&2
 done
 
 while true; do
-  zone="$(prompt 'Часовой пояс, например Europe/Moscow или Etc/UTC' "$default_zone")" || exit 1
+  zone="$(prompt 'Часовой пояс' "$default_zone")" || exit 1
   if valid_zone "$zone"; then
     break
   fi
-  printf 'Часовой пояс не найден. Примеры: Europe/Moscow, Etc/UTC.\n' >&2
+  printf '    Часовой пояс не найден. Примеры: Europe/Moscow, Etc/UTC.\n' >&2
 done
 
 while true; do
-  window="$(prompt 'Сколько минут продолжать проверки после начала' "$default_window")" || exit 1
+  window="$(prompt 'Окно проверок (мин.)' "$default_window")" || exit 1
   if valid_minutes "$window"; then
     break
   fi
-  printf 'Введи число от 1 до 120.\n' >&2
+  printf '    Введи число от 1 до 120.\n' >&2
 done
 
 while true; do
-  interval="$(prompt 'Пауза между проверками в минутах' "$default_interval")" || exit 1
+  interval="$(prompt 'Интервал между проверками (мин.)' "$default_interval")" || exit 1
   if valid_minutes "$interval"; then
     break
   fi
-  printf 'Введи число от 1 до 120.\n' >&2
+  printf '    Введи число от 1 до 120.\n' >&2
 done
 
-printf '\nНастройки службы\n  Служба              %s\n  Начало              %s (%s)\n  Ожидание кнопки     %s мин.\n  Интервал проверок   %s мин.\n\n' \
-  "$service" "$time" "$zone" "$window" "$interval"
+section 'Проверка настроек'
+schedule_summary
 if [[ $test_mode == true ]]; then
-  printf 'Тестовый режим: проверка каждые 2 минуты.\n'
+  printf '\n  Тестовый режим будет проверять кнопку каждые 2 минуты.\n'
 fi
 if [[ -f "$unit_path" ]]; then
-  printf 'Существующая служба будет перезапущена. Профиль браузера и журнал попытки сохранятся.\n'
+  printf '\n  Служба перезапустится с текущим профилем браузера.\n'
 fi
-answer="$(prompt 'Установить и запустить? Введи yes или да' 'нет')" || exit 1
+printf '\n'
+answer="$(prompt 'Установить и запустить? (да / yes)' 'нет')" || exit 1
 case "${answer,,}" in
   y|yes|д|да) ;;
-  *) printf 'Установка отменена.\n'; exit 0 ;;
+  *) printf '\n  Установка отменена.\n'; exit 0 ;;
 esac
 
 exec 9>/run/rust404promo-install.lock
@@ -170,8 +194,10 @@ flock -n 9 || fail 'Другой экземпляр установщика уж�
 # Keep package prompts from interrupting an SSH install or restarting sshd.
 stage 1 'Установка системных пакетов'
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-apt-get update
-apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify
+apt-get update || fail 'Не удалось обновить список пакетов Ubuntu.'
+apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
+  fail 'Не удалось установить системные пакеты. Подробности выше.'
+done_message 'Системные пакеты готовы.'
 
 downloads="$(mktemp -d)"
 release=''
@@ -210,6 +236,7 @@ if ! id "$service" >/dev/null 2>&1; then
   useradd --system --create-home --home-dir "$data_dir" --shell /usr/sbin/nologin "$service"
 fi
 install -d -m 0700 -o "$service" -g "$(id -gn "$service")" "$data_dir"
+done_message "Node.js $("$node" --version) готов."
 
 stage 3 'Установка приложения и Chromium'
 install -d -m 0755 "$app_dir/releases"
@@ -219,12 +246,13 @@ for file in "${app_files[@]}"; do
   install -m 0644 "$source_dir/$file" "$release/$file"
 done
 (
-  cd -- "$release"
-  npm ci --ignore-scripts --no-audit --no-fund
-)
+  cd -- "$release" && npm ci --ignore-scripts --no-audit --no-fund
+) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
-"$node" "$playwright_cli" install-deps chromium
-runuser -u "$service" -- env HOME="$data_dir" "$node" "$playwright_cli" install --no-shell chromium
+"$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
+runuser -u "$service" -- env HOME="$data_dir" "$node" "$playwright_cli" install --no-shell chromium ||
+  fail 'Не удалось установить Chromium. Подробности выше.'
+done_message 'Приложение и Chromium готовы.'
 
 cat > "$downloads/new.service" <<UNIT
 [Unit]
@@ -316,17 +344,19 @@ if ! start_service; then
   fail "Не удалось запустить службу. Журнал: journalctl -u $service -n 30 --no-pager"
 fi
 
-printf '\nГотово. Служба %s запущена и добавлена в автозагрузку.\n' "$service"
-printf 'Расписание: %s (%s), окно %s мин., интервал %s мин.\n' "$time" "$zone" "$window" "$interval"
+section 'AutoReward запущен'
+printf '  %s[OK]%s Служба %s работает и включена в автозагрузку.\n\n' "$green" "$reset" "$service"
+schedule_summary
 if [[ -f "$test_override" ]]; then
-  printf 'Временный режим включён. Проверки каждые 2 минуты.\n'
+  printf '\n  Временный режим включён. Проверки каждые 2 минуты.\n'
 fi
-printf '\nПервый вход в Steam\n'
-printf 'На своём компьютере открой PowerShell или терминал. Подставь IP своего VPS вместо SERVER_IP.\n'
-printf 'Через браузер\n'
-printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
-printf 'Через TigerVNC\n'
+section 'Первый вход в Steam'
+printf '  На своём компьютере открой PowerShell или терминал.\n  Замени SERVER_IP публичным IP своего VPS.\n'
+printf '\n  %sTigerVNC%s\n\n' "$bold" "$reset"
 printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:15900:127.0.0.1:15901 root@SERVER_IP bash %s/current/vnc-login.sh --tiger\n' "$app_dir"
-printf 'Если входишь под другим пользователем, укажи его вместо root и добавь sudo перед bash.\n'
-printf 'Задай временный пароль. Открой адрес, который покажет помощник, и оставь SSH открытым.\n'
-printf '\nЖурнал службы:\n  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"
+printf '\n  %sБраузер%s\n\n' "$bold" "$reset"
+printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
+printf '\n  Задай временный пароль и дождись «Подключение готово».\n  Открой показанный адрес и оставь SSH открытым.\n'
+printf '\n  Для другого SSH-пользователя замени root и добавь sudo перед bash.\n'
+section 'Журнал службы'
+printf '  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"
