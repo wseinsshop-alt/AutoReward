@@ -323,7 +323,10 @@ if [[ -f "$test_override" ]]; then
 fi
 printf '\nПервый вход в Steam\n'
 printf 'На своём компьютере открой PowerShell или терминал. Подставь IP своего VPS вместо SERVER_IP.\n'
+printf 'Через браузер\n'
 printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
+printf 'Через TigerVNC\n'
+printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:15900:127.0.0.1:15901 root@SERVER_IP bash %s/current/vnc-login.sh --tiger\n' "$app_dir"
 printf 'Если входишь под другим пользователем, укажи его вместо root и добавь sudo перед bash.\n'
-printf 'Задай временный пароль и открой в браузере ссылку, которую покажет помощник.\n'
+printf 'Задай временный пароль. Открой адрес, который покажет помощник, и оставь SSH открытым.\n'
 printf '\nЖурнал службы:\n  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"
