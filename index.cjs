@@ -1,8 +1,8 @@
-const { chromium } = require('playwright');
+const { chromium, errors } = require('playwright');
 const { execFile } = require('node:child_process');
 const { readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
-const { promisify } = require('node:util');
+const { promisify, stripVTControlCharacters } = require('node:util');
 const { createSchedule } = require('./schedule.cjs');
 
 const runFile = promisify(execFile);
@@ -19,31 +19,61 @@ async function loadLastAttempt() {
   }
 }
 
+async function saveLastAttempt(date) {
+  await writeFile(temporaryAttemptFile, date + '\n', { mode: 0o600 });
+  await rename(temporaryAttemptFile, attemptFile);
+}
+
+function timedOutBeforeInput(error) {
+  if (!(error instanceof errors.TimeoutError)) return false;
+  // The pinned Playwright version logs this marker before it sends mouse input.
+  // If the log format changes or delivery is uncertain, keep the attempt recorded.
+  const actionLog = stripVTControlCharacters(error.message).split('Call log:\n')[1] ?? '';
+  return /^\s*- waiting for /m.test(actionLog) && !actionLog.includes('performing click action');
+}
+
+async function claimPromo({ button, windowDate, lastAttempt, stillEligible, recordAttempt = saveLastAttempt }) {
+  // Record before clicking so a restart after input cannot repeat the attempt.
+  await recordAttempt(windowDate);
+  if (!await stillEligible()) {
+    await recordAttempt(lastAttempt);
+    return lastAttempt;
+  }
+
+  try {
+    await button.click({ timeout: 5000 });
+    console.log(windowDate + ': кнопка нажата. Начисление проверь по балансу.');
+  } catch (error) {
+    if (timedOutBeforeInput(error)) {
+      await recordAttempt(lastAttempt);
+      console.log(windowDate + ': кнопка стала недоступна перед нажатием. Проверка повторится в пределах окна.');
+      return lastAttempt;
+    }
+    console.error(windowDate + ': нажатие не подтверждено (' + error.name + '). Проверь баланс в магазине.');
+  }
+  return windowDate;
+}
+
 function isPromoPage(page) {
   const url = new URL(page.url());
   return url.origin === promoUrl.origin && url.pathname.replace(/\/$/, '') === promoUrl.pathname;
 }
 
-async function openPromoPage(page) {
+async function openPromoPage(page, refresh = false) {
   try {
-    const response = await page.goto(promoUrl.href, { waitUntil: 'domcontentloaded' });
+    const options = { waitUntil: 'domcontentloaded', timeout: 20_000 };
+    const response = refresh ? await page.reload(options) : await page.goto(promoUrl.href, options);
     if (response?.ok()) return;
     console.warn('Страница промокода: ' + (response ? 'HTTP ' + response.status() : 'нет ответа') + '.');
   } catch (error) {
     console.warn('Страница промокода не загрузилась (' + error.name + ').');
   }
-  console.warn('Открой Chromium через VNC, чтобы проверить страницу.');
+  console.warn('Открой Chromium на VPS через помощник для входа.');
 }
 
-function createTestPageCheck(page) {
-  const navigation = page.locator('header, [role="banner"], nav');
-  const signIn = page.getByText(/^(?:войти(?:\s+(?:через|в)\s+steam)?|вход через steam)$/i)
+function createPageCheck(page) {
+  const signIn = page.getByText(/^(?:войти\s+(?:через|в)\s+steam|вход через steam)$/i)
     .filter({ visible: true }).first();
-  const balance = navigation.getByText(/^(?:баланс\s*:?\s*)?\d[\d\s.,]*\s*(?:₽|руб\.?|RUB)$/i)
-    .filter({ visible: true }).first();
-  const accountName = /^(?:мой профиль|профиль|мой аккаунт|аккаунт|личный кабинет|выйти)$/i;
-  const account = navigation.getByRole('link', { name: accountName })
-    .or(navigation.getByRole('button', { name: accountName })).filter({ visible: true }).first();
   const verification = page.getByText(/проверяем[,]?\s*что вы человек/i)
     .filter({ visible: true }).first();
 
@@ -51,9 +81,6 @@ function createTestPageCheck(page) {
     if (await verification.isVisible()) return 'магазин ждёт ручной проверки в Chromium.';
     if (!isPromoPage(page)) return 'открой страницу промокода в Chromium.';
     if (await signIn.isVisible()) return 'магазин просит войти через Steam.';
-    if (!await account.isVisible() && !await balance.isVisible()) {
-      return 'на странице не найден баланс или меню аккаунта. Проверь вход через Steam в Chromium.';
-    }
     return null;
   };
 }
@@ -68,6 +95,7 @@ async function main() {
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
     await openPromoPage(page);
+    let refreshedWindow = schedule.currentWindow();
     if (process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
@@ -76,9 +104,9 @@ async function main() {
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
       : schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
 
-    const button = page.getByRole('button', { name: 'Использовать промокод', exact: true })
+    const button = page.getByRole('button', { name: /^использовать\s+промокод$/i })
       .filter({ visible: true });
-    const inspectTestPage = createTestPageCheck(page);
+    const inspectPage = createPageCheck(page);
     let wasVisible = false;
     let lastWindow = null;
     let nextCheck = 0;
@@ -98,7 +126,12 @@ async function main() {
       }
       if (windowDate) nextCheck = now + schedule.interval * 60_000;
 
-      const pageProblem = schedule.testMode ? await inspectTestPage() : null;
+      let pageProblem = windowDate ? await inspectPage() : null;
+      if (windowDate && lastAttempt !== windowDate && windowDate !== refreshedWindow && !pageProblem) {
+        refreshedWindow = windowDate;
+        await openPromoPage(page, true);
+        pageProblem = await inspectPage();
+      }
       if (pageProblem) {
         console.log('Проверка: ' + pageProblem);
         await delay(5000);
@@ -115,7 +148,7 @@ async function main() {
       const canClick = windowDate && isVisible &&
         await button.click({ trial: true, timeout: 1000 }).then(() => true, () => false);
 
-      if (schedule.testMode) {
+      if (schedule.testMode || (windowDate && !canClick)) {
         const status = canClick ? 'кнопка доступна.'
           : buttonCount > 1 ? 'найдено несколько видимых кнопок.'
           : 'кнопка пока недоступна.';
@@ -123,19 +156,11 @@ async function main() {
         console.log('Проверка: ' + status + attempted);
       }
 
-      if (canClick && lastAttempt !== windowDate && isPromoPage(page) &&
-          (!schedule.testMode || !await inspectTestPage()) && schedule.currentWindow() === windowDate) {
-        // Record the attempt before clicking so a restart cannot silently repeat it.
-        await writeFile(temporaryAttemptFile, windowDate + '\n', { mode: 0o600 });
-        await rename(temporaryAttemptFile, attemptFile);
-        lastAttempt = windowDate;
-
-        try {
-          await button.click({ timeout: 5000 });
-          console.log(windowDate + ': кнопка нажата. Начисление проверь по балансу.');
-        } catch (error) {
-          console.error(windowDate + ': нажатие не подтверждено (' + error.name + ').');
-        }
+      if (canClick && lastAttempt !== windowDate && schedule.currentWindow() === windowDate) {
+        lastAttempt = await claimPromo({
+          button, windowDate, lastAttempt,
+          stillEligible: async () => !await inspectPage() && schedule.currentWindow() === windowDate,
+        });
       }
 
       await delay(5000);
@@ -145,7 +170,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { claimPromo };
