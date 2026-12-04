@@ -59,6 +59,14 @@ test('a closed window or newly requested verification releases an unused attempt
   assert.deepEqual(writes, [today, previous]);
 });
 
+test('a failed browser inspection releases the recorded attempt before restarting', async () => {
+  const { writes, options } = prepareClaim(async () => { assert.fail('Unexpected click'); });
+  options.stillEligible = async () => { throw new Error('browser disconnected'); };
+
+  await assert.rejects(claimPromo(options), /browser disconnected/);
+  assert.deepEqual(writes, [today, previous]);
+});
+
 test('the already activated status is logged after the click and keeps the daily attempt', async (t) => {
   const messages = [];
   const { writes, options } = prepareClaim(async () => { messages.push('click'); });

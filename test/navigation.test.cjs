@@ -1,0 +1,42 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { refreshPromoPage } = require('../index.cjs');
+
+const state = {
+  windowDate: '2026-12-03', lastAttempt: '2026-12-02', refreshedWindow: null, needsRecovery: true,
+};
+
+test('a failed navigation is retried in the same window and a successful load is reused', async (t) => {
+  const promoUrl = 'https://store.404rust.ru/promo';
+  let url = 'chrome-error://chromewebdata/';
+  let requests = 0;
+  const page = {
+    url: () => url,
+    goto: async (target) => {
+      assert.equal(target, promoUrl);
+      requests += 1;
+      if (requests === 1) throw new Error('Temporary network error');
+      url = promoUrl;
+      return { ok: () => true };
+    },
+  };
+  const inspectPage = async () => url === promoUrl ? null : 'открой страницу промокода в Chromium.';
+  t.mock.method(console, 'warn', () => {});
+
+  const failed = await refreshPromoPage(page, inspectPage, state);
+  assert.equal(failed.refreshedWindow, null);
+  assert.equal(failed.needsRecovery, true);
+  const recovered = await refreshPromoPage(page, inspectPage, { ...state, ...failed });
+  assert.deepEqual(recovered, { pageProblem: null, refreshedWindow: state.windowDate, needsRecovery: false });
+  await refreshPromoPage(page, inspectPage, { ...state, ...recovered });
+  assert.equal(requests, 2);
+});
+
+test('a login or manual verification page stays open after a failed navigation', async () => {
+  const page = { url: () => 'https://steamcommunity.com/openid/login' };
+  const message = 'магазин ждёт ручной проверки в Chromium.';
+
+  assert.deepEqual(await refreshPromoPage(page, async () => message, state), {
+    pageProblem: message, refreshedWindow: null, needsRecovery: true,
+  });
+});

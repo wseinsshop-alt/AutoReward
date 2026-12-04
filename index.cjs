@@ -38,10 +38,13 @@ async function claimPromo({
 }) {
   // Record before clicking so a restart after input cannot repeat the attempt.
   await recordAttempt(windowDate);
-  if (!await stillEligible()) {
-    await recordAttempt(lastAttempt);
-    return lastAttempt;
+  let eligible = false;
+  try {
+    eligible = await stillEligible();
+  } finally {
+    if (!eligible) await recordAttempt(lastAttempt);
   }
+  if (!eligible) return lastAttempt;
 
   try {
     await button.click({ timeout: 5000 });
@@ -72,12 +75,36 @@ async function openPromoPage(page, refresh = false) {
   try {
     const options = { waitUntil: 'domcontentloaded', timeout: 20_000 };
     const response = refresh ? await page.reload(options) : await page.goto(promoUrl.href, options);
-    if (response?.ok()) return;
+    if (response?.ok()) return true;
     console.warn('Страница промокода: ' + (response ? 'HTTP ' + response.status() : 'нет ответа') + '.');
   } catch (error) {
     console.warn('Страница промокода не загрузилась (' + error.name + ').');
   }
   console.warn('Открой Chromium на VPS через помощник для входа.');
+  return false;
+}
+
+function recoverableBrowserPage(url) {
+  return url === 'about:blank' || url.startsWith('chrome-error://');
+}
+
+async function refreshPromoPage(page, inspectPage, { windowDate, lastAttempt, refreshedWindow, needsRecovery }) {
+  let pageProblem = await inspectPage();
+  if (lastAttempt === windowDate || refreshedWindow === windowDate) {
+    return { pageProblem, refreshedWindow, needsRecovery };
+  }
+
+  const recovering = needsRecovery && recoverableBrowserPage(page.url());
+  if (pageProblem && !recovering) return { pageProblem, refreshedWindow, needsRecovery };
+
+  const loaded = await openPromoPage(page, !recovering);
+  pageProblem = await inspectPage();
+  if (!loaded && !pageProblem) pageProblem = 'страница промокода не загрузилась.';
+  return {
+    pageProblem,
+    refreshedWindow: loaded ? windowDate : refreshedWindow,
+    needsRecovery: !loaded,
+  };
 }
 
 function createPageCheck(page) {
@@ -103,8 +130,9 @@ async function main() {
 
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
-    await openPromoPage(page);
-    let refreshedWindow = schedule.currentWindow();
+    const loaded = await openPromoPage(page);
+    let refreshedWindow = loaded ? schedule.currentWindow() : null;
+    let needsRecovery = !loaded;
     if (process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
@@ -142,16 +170,16 @@ async function main() {
       }
       if (windowDate) nextCheck = now + schedule.interval * 60_000;
 
-      let pageProblem = windowDate ? await inspectPage() : null;
-      if (windowDate && lastAttempt !== windowDate && windowDate !== refreshedWindow && !pageProblem) {
-        refreshedWindow = windowDate;
-        await openPromoPage(page, true);
-        pageProblem = await inspectPage();
-      }
-      if (pageProblem) {
-        console.log('Проверка: ' + pageProblem);
-        await delay(5000);
-        continue;
+      if (windowDate) {
+        const check = await refreshPromoPage(page, inspectPage, {
+          windowDate, lastAttempt, refreshedWindow, needsRecovery,
+        });
+        ({ refreshedWindow, needsRecovery } = check);
+        if (check.pageProblem) {
+          console.log('Проверка: ' + check.pageProblem);
+          await delay(5000);
+          continue;
+        }
       }
 
       const buttonCount = isPromoPage(page) ? await button.count() : 0;
@@ -193,4 +221,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { claimPromo };
+module.exports = { claimPromo, refreshPromoPage };
