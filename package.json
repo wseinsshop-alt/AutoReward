@@ -6,7 +6,6 @@
   "license": "MIT",
   "engines": { "node": ">=22" },
   "scripts": {
-    "start": "node index.cjs",
     "test": "node --test"
   },
   "dependencies": {
