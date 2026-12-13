@@ -61,3 +61,20 @@ test('a redirect to sign-in does not consume the successful refresh', async () =
   assert.equal(ready.refreshedWindow, state.windowDate);
   assert.equal(loads, 2);
 });
+
+test('the already activated status blocks another click even when the button is visible', async () => {
+  const { createPageCheck } = require('../index.cjs');
+  const hidden = { isVisible: async () => false, first() { return this; }, filter() { return this; } };
+  const page = { url: () => 'https://store.404rust.ru/promo', getByText: () => hidden };
+  let activated = true;
+  const inspect = createPageCheck(page, { isVisible: async () => activated });
+  assert.match(await inspect({ beforeClick: true }), /уже активирован/);
+  assert.equal(await inspect(), null);
+  page.reload = async () => {
+    activated = false;
+    return { ok: () => true };
+  };
+  const result = await refreshPromoPage(page, inspect, state);
+  assert.equal(result.refreshedWindow, state.windowDate);
+  assert.equal(await inspect({ beforeClick: true }), null);
+});

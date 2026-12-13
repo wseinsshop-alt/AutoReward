@@ -10,51 +10,110 @@ unit_path="/etc/systemd/system/$service.service"
 test_override="/run/systemd/system/$service.service.d/90-test.conf"
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-rule='────────────────────────────────────────────────────────'
-accent='' bold='' green='' red='' reset=''
+accent='' second='' bold='' green='' red='' reset=''
 if [[ -t 1 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
-  accent=$'\033[1;36m'
-  bold=$'\033[1m'
-  green=$'\033[1;32m'
-  red=$'\033[1;31m'
-  reset=$'\033[0m'
+  accent=$'\033[1;31m' second=$'\033[1;33m'
+  if [[ $TERM == *256color* || ${COLORTERM:-} == truecolor ]]; then
+    accent=$'\033[38;5;209m' second=$'\033[38;5;222m'
+  fi
+  bold=$'\033[1m' green=$'\033[1;32m' red=$'\033[1;31m' reset=$'\033[0m'
 fi
 
-fail() {
-  printf '\n%sОшибка установки%s\n  %s\n' "$red" "$reset" "$1" >&2
-  exit 1
+phases=(
+  'Пакеты Ubuntu и доступ к экрану'
+  'Node.js 22'
+  'Браузер и приложение'
+  'Запуск по расписанию'
+)
+
+banner() {
+  local width=${COLUMNS:-} size
+  if [[ -z $width && -t 0 ]] && size=$(stty size 2>/dev/null); then width=${size##* }; fi
+  width=${width:-80}
+  printf '\n'
+  if [[ $width =~ ^[0-9]{1,3}$ ]] && (( 10#$width >= 54 )); then
+    printf '  %s%s %s%s%s\n' "$accent" '▄▀▀▄ █  █ ▀▀█▀▀ ▄▀▀▄' "$second" '█▀▀▄ █▀▀▀ █   █ ▄▀▀▄ █▀▀▄ █▀▀▄' "$reset"
+    printf '  %s%s %s%s%s\n' "$accent" '█▄▄█ █  █   █   █  █' "$second" '█▄▄▀ █▀▀  █ █ █ █▄▄█ █▄▄▀ █  █' "$reset"
+    printf '  %s%s %s%s%s\n' "$accent" '█  █ ▀▄▄▀   █   ▀▄▄▀' "$second" '█ ▀▄ █▄▄▄ ▀▄▀▄▀ █  █ █ ▀▄ █▄▄▀' "$reset"
+    printf '\n'
+  fi
+  printf '  %sAutoReward%s  /  Промокод 404 Rust\n' "$bold" "$reset"
+  printf '  %s%s%s  ·  Ubuntu 22.04 или 24.04  /  Chromium\n' "$second" "$1" "$reset"
 }
 
 section() {
-  printf '\n%s%s%s\n  %s%s%s\n%s%s%s\n\n' \
-    "$accent" "$rule" "$reset" "$bold" "$1" "$reset" "$accent" "$rule" "$reset"
+  printf '\n  %s◆%s  %s%s%s\n\n' "$accent" "$reset" "$bold" "$1" "$reset"
 }
 
 stage() {
-  section "$1/4 · $2"
+  local i total=${#phases[@]}
+  printf '\n  %s' "$accent"
+  for ((i=1; i<=total; i++)); do
+    if (( i < $1 )); then printf '━'
+    elif (( i == $1 )); then printf '●'
+    else printf '·'; fi
+  done
+  printf '%s  %02d/%02d  %s%s%s\n' "$reset" "$1" "$total" "$bold" "${phases[$1-1]}" "$reset"
+}
+
+fail() {
+  printf '\n  %s×%s  %s\n\n' "$red" "$reset" "$1" >&2
+  exit 1
+}
+
+# Only package managers use this helper. Keep interactive prompts on the terminal.
+task() {
+  local label=$1 log code started=$SECONDS
+  shift
+  printf '         %s›%s  %s\n' "$second" "$reset" "$label"
+  if [[ ${INSTALL_VERBOSE:-0} == 1 ]]; then
+    "$@"
+    return
+  fi
+  log=$(mktemp) || return 1
+  if "$@" >"$log" 2>&1; then
+    rm -f -- "$log"
+    if (( SECONDS - started >= 5 )); then
+      printf '         %s✓%s  %s с\n' "$green" "$reset" "$((SECONDS-started))"
+    fi
+  else
+    code=$?
+    printf '  %s×%s  %s (код %d)\n' "$red" "$reset" "$label" "$code" >&2
+    tail -n 25 "$log" >&2
+    rm -f -- "$log"
+    return "$code"
+  fi
+}
+
+commands() {
+  section 'Управление на VPS'
+  printf '  Статус    sudo systemctl status rust404promo --no-pager\n'
+  printf '  Журнал    sudo journalctl -u rust404promo -n 30 -f\n\n'
+}
+
+next_steps() {
+  section 'Вход через Steam'
+  printf '  В терминале компьютера замените SERVER_IP адресом VPS.\n'
+  printf '  Для другого пользователя замените root и добавьте sudo перед bash.\n'
+  printf '\n  %sБраузер%s  ·  команда для компьютера\n\n' "$second" "$reset"
+  printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
+  printf '\n  Задайте временный пароль и откройте ссылку из терминала.\n'
+  printf '  Войдите через Steam и вернитесь на страницу промокода.\n'
+  printf '  Закройте просмотр и нажмите Ctrl+C в терминале подключения.\n'
+  printf '\n  %sTigerVNC%s  ·  другой способ входа\n\n' "$second" "$reset"
+  printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:15900:127.0.0.1:15901 root@SERVER_IP bash %s/current/vnc-login.sh --tiger\n' "$app_dir"
+  commands
 }
 
 done_message() {
-  printf '\n  %s[OK]%s %s\n' "$green" "$reset" "$1"
-}
-
-banner() {
-  printf '\n%s%s\n' "$accent" "$rule"
-  cat <<'BANNER'
-      _  _    ___    _  _               *        .
-     | || |  / _ \  | || |        .
-     | || |_| | | | | || |_                   +
-     |__   _| |_| | |__   _|         +
-        |_|  \___/     |_|                    .
-BANNER
-  printf '%s\n  %sAutoReward%s · Установка на VPS\n%s%s%s\n' \
-    "$reset" "$bold" "$reset" "$accent" "$rule" "$reset"
+  printf '         %s✓%s  %s\n' "$green" "$reset" "$1"
 }
 
 prompt() {
   local answer
-  printf '  %s [%s] > ' "$1" "$2" >&2
+  printf '  %s  %s[%s]%s  ›  ' "$1" "$second" "$2" "$reset" >&2
   IFS= read -r answer || fail 'Ввод прерван.'
+  answer="${answer%$'\r'}"
   answer="${answer:-$2}"
   if [[ ! -t 0 ]]; then
     printf '%s\n' "$answer" >&2
@@ -63,26 +122,44 @@ prompt() {
 }
 
 schedule_summary() {
-  printf '  Время старта      %s\n  Часовой пояс      %s\n  Окно проверок     %s мин.\n  Интервал          %s мин.\n' \
-    "$time" "$zone" "$window" "$interval"
+  local i minute_of_day
+  printf '\n  %s%s%s  ·  %s  ·  окно %s мин.  ·  шаг %s мин.\n' "$second" "$time" "$reset" "$zone" "$window" "$interval"
+  printf '  Проверки  '
+  for ((i=0; i<10#$window; i+=10#$interval)); do
+    if (( i >= 5 * 10#$interval )); then printf '  …'; break; fi
+    minute_of_day=$(( (10#${time%:*} * 60 + 10#${time#*:} + i) % 1440 ))
+    if (( i > 0 )); then printf '  →  '; fi
+    printf '%02d:%02d' "$((minute_of_day/60))" "$((minute_of_day%60))"
+  done
+  printf '\n'
 }
 
-usage() {
-  printf '%s\n' 'Использование: sudo bash install.sh [--test]' \
-    'Без параметров — установка или обновление с обычным расписанием.' \
-    '--test — временные проверки каждые две минуты. Возможна дневная попытка активации.' \
-    'Enter в вопросах расписания сохраняет показанные значения.'
-}
+case "${1:-}" in
+  --preview)
+    [[ $# == 1 ]] || fail 'Используйте --preview отдельно.'
+    banner 'ПРЕДПРОСМОТР'
+    printf '\n  Пример установки. Изменения не вносятся.\n'
+    time=03:01 zone=Europe/Moscow window=9 interval=2
+    schedule_summary
+    for ((step=1; step<=${#phases[@]}; step++)); do stage "$step"; done
+    next_steps
+    exit 0 ;;
+  --help|-h)
+    printf '%s\n' 'AutoReward  /  Промокод 404 Rust' '  sudo bash install.sh [--test]' '  --test  Проверка каждые две минуты. Возможен реальный клик.' \
+      '  bash install.sh --preview    Пример без установки и без root' \
+      '  INSTALL_VERBOSE=1            Полный вывод установки пакетов' \
+      '  NO_COLOR=1                   Отключить цвет'
+    exit 0 ;;
+esac
 
 test_mode=false
 case "$#:$*" in
   0:) ;;
   1:--test) test_mode=true ;;
-  1:--help|1:-h) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
+  *) fail 'Неизвестный параметр. См. bash install.sh --help.' ;;
 esac
 
-[[ $EUID == 0 ]] || fail 'Запусти установщик через sudo bash install.sh.'
+[[ $EUID == 0 ]] || fail 'Запустите установщик через sudo bash install.sh.'
 [[ -f /etc/os-release && -d /run/systemd/system ]] ||
   fail 'Требуется Ubuntu с работающим systemd.'
 # shellcheck source=/etc/os-release
@@ -136,7 +213,9 @@ valid_minutes "$default_window" || default_window=9
 default_interval="$(saved_setting PROMO_INTERVAL_MINUTES 2)"
 valid_minutes "$default_interval" || default_interval=2
 
-banner
+mode='УСТАНОВКА'
+[[ ! -f $unit_path ]] || mode='ОБНОВЛЕНИЕ'
+banner "$mode"
 section 'Настройка расписания'
 printf '  Enter оставляет значение в квадратных скобках.\n\n'
 while true; do
@@ -146,7 +225,7 @@ while true; do
     minute="${BASH_REMATCH[2]}"
     break
   fi
-  printf '    Введи время от 00:00 до 23:59.\n' >&2
+  printf '    Введите время от 00:00 до 23:59.\n' >&2
 done
 
 while true; do
@@ -154,7 +233,7 @@ while true; do
   if valid_zone "$zone"; then
     break
   fi
-  printf '    Часовой пояс не найден. Примеры: Europe/Moscow, Etc/UTC.\n' >&2
+  printf '    Часовой пояс не найден. Попробуйте Europe/Moscow или Etc/UTC.\n' >&2
 done
 
 while true; do
@@ -162,7 +241,7 @@ while true; do
   if valid_minutes "$window"; then
     break
   fi
-  printf '    Введи число от 1 до 120.\n' >&2
+  printf '    Введите число от 1 до 120.\n' >&2
 done
 
 while true; do
@@ -170,13 +249,13 @@ while true; do
   if valid_minutes "$interval"; then
     break
   fi
-  printf '    Введи число от 1 до 120.\n' >&2
+  printf '    Введите число от 1 до 120.\n' >&2
 done
 
 section 'Проверка настроек'
 schedule_summary
 if [[ $test_mode == true ]]; then
-  printf '\n  Тестовый режим будет проверять кнопку каждые 2 минуты.\n'
+  printf '\n  Внимание! В режиме --test возможен реальный клик сразу после старта.\n  Проверка каждые 2 минуты до перезагрузки или отключения режима.\n'
 fi
 if [[ -f "$unit_path" ]]; then
   printf '\n  Служба перезапустится с текущим профилем браузера.\n'
@@ -192,10 +271,10 @@ exec 9>/run/rust404promo-install.lock
 flock -n 9 || fail 'Другой экземпляр установщика уже запущен.'
 
 # Keep package prompts from interrupting an SSH install or restarting sshd.
-stage 1 'Установка системных пакетов'
+stage 1
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-apt-get update || fail 'Не удалось обновить список пакетов Ubuntu.'
-apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
+task 'Обновление списка пакетов' apt-get update || fail 'Не удалось обновить список пакетов Ubuntu.'
+task 'Установка системных зависимостей' apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
   fail 'Не удалось установить системные пакеты. Подробности выше.'
 done_message 'Системные пакеты готовы.'
 
@@ -210,16 +289,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-stage 2 'Подготовка Node.js 22'
+stage 2
 node="$node_dir/bin/node"
 if [[ ! -x $node || $("$node" --version) != v22.* ]]; then
+  printf '         ›  Загрузка Node.js и проверка контрольной суммы\n'
   node_url=https://nodejs.org/dist/latest-v22.x
-  curl -fsSLo "$downloads/SHASUMS256.txt" "$node_url/SHASUMS256.txt"
+  curl --retry 3 -fsSLo "$downloads/SHASUMS256.txt" "$node_url/SHASUMS256.txt"
   archive="$(awk -v arch="$node_arch" '
     $2 ~ ("^node-v22[.][0-9]+[.][0-9]+-linux-" arch "[.]tar[.]xz$") { print $2; exit }
   ' "$downloads/SHASUMS256.txt")"
   [[ -n $archive ]] || fail 'Не удалось найти архив Node.js 22.'
-  curl -fsSLo "$downloads/$archive" "$node_url/$archive"
+  curl --retry 3 -fsSLo "$downloads/$archive" "$node_url/$archive"
   (
     cd -- "$downloads"
     awk -v file="$archive" '$2 == file' SHASUMS256.txt | sha256sum -c -
@@ -238,7 +318,7 @@ fi
 install -d -m 0700 -o "$service" -g "$(id -gn "$service")" "$data_dir"
 done_message "Node.js $("$node" --version) готов."
 
-stage 3 'Установка приложения и Chromium'
+stage 3
 install -d -m 0755 "$app_dir/releases"
 release="$(mktemp -d "$app_dir/releases/release.XXXXXXXX")"
 chmod 0755 "$release"
@@ -246,11 +326,11 @@ for file in "${app_files[@]}"; do
   install -m 0644 "$source_dir/$file" "$release/$file"
 done
 (
-  cd -- "$release" && npm ci --ignore-scripts --no-audit --no-fund
+  cd -- "$release" && task 'Зависимости приложения' npm ci --ignore-scripts --no-audit --no-fund
 ) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
-"$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
-runuser -u "$service" -- env HOME="$data_dir" "$node" "$playwright_cli" install --no-shell chromium ||
+task 'Системные библиотеки Chromium' "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
+task 'Проверка и загрузка Chromium' runuser -u "$service" -- env HOME="$data_dir" "$node" "$playwright_cli" install --no-shell chromium ||
   fail 'Не удалось установить Chromium. Подробности выше.'
 done_message 'Приложение и Chromium готовы.'
 
@@ -282,8 +362,10 @@ RestartSec=15
 WantedBy=multi-user.target
 UNIT
 
-stage 4 'Запуск службы systemd'
+stage 4
 # Keep the old program and settings available if systemd cannot start the update.
+was_active=false
+if systemctl is-active --quiet "$service.service"; then was_active=true; fi
 previous_release="$(readlink "$app_dir/current" || true)"
 if [[ -f "$unit_path" ]]; then
   cp -- "$unit_path" "$downloads/previous.service"
@@ -335,7 +417,7 @@ if ! start_service; then
   if [[ -f "$downloads/previous.service" ]]; then
     install -m 0644 "$downloads/previous.service" "$unit_path"
     systemctl daemon-reload
-    systemctl start "$service.service" || true
+    if [[ $was_active == true ]]; then systemctl start "$service.service" || true; fi
   else
     systemctl disable "$service.service" || true
     rm -f -- "$unit_path"
@@ -344,19 +426,10 @@ if ! start_service; then
   fail "Не удалось запустить службу. Журнал: journalctl -u $service -n 30 --no-pager"
 fi
 
-section 'AutoReward запущен'
-printf '  %s[OK]%s Служба %s работает и включена в автозагрузку.\n\n' "$green" "$reset" "$service"
-schedule_summary
-if [[ -f "$test_override" ]]; then
-  printf '\n  Временный режим включён. Проверки каждые 2 минуты.\n'
+printf '\n  %s✓%s  AutoReward  ·  служба %s запущена\n\n' "$green" "$reset" "$service"
+if [[ $test_mode == true ]]; then
+  printf '  Временный режим · проверка каждые 2 минуты.\n'
+else
+  schedule_summary
 fi
-section 'Первый вход в Steam'
-printf '  На своём компьютере открой PowerShell или терминал.\n  Замени SERVER_IP публичным IP своего VPS.\n'
-printf '\n  %sTigerVNC%s\n\n' "$bold" "$reset"
-printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:15900:127.0.0.1:15901 root@SERVER_IP bash %s/current/vnc-login.sh --tiger\n' "$app_dir"
-printf '\n  %sБраузер%s\n\n' "$bold" "$reset"
-printf '  ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:16080:127.0.0.1:6080 root@SERVER_IP bash %s/current/vnc-login.sh\n' "$app_dir"
-printf '\n  Задай временный пароль и дождись «Подключение готово».\n  Открой показанный адрес и оставь SSH открытым.\n'
-printf '\n  Для другого SSH-пользователя замени root и добавь sudo перед bash.\n'
-section 'Журнал службы'
-printf '  sudo journalctl -u %s -n 30 --no-pager\n\n' "$service"
+next_steps

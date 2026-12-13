@@ -8,23 +8,22 @@ auth_file="$data_dir/Xauthority"
 web_root=/usr/share/novnc
 web_port=6080
 vnc_port=15901
-rule='────────────────────────────────────────────────────────'
-cyan=''
-red=''
-reset=''
+accent='' second='' bold='' green='' red='' reset=''
 if [[ -t 1 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
-  cyan=$'\033[1;36m'
-  red=$'\033[1;31m'
-  reset=$'\033[0m'
+  accent=$'\033[1;31m' second=$'\033[1;33m'
+  if [[ $TERM == *256color* || ${COLORTERM:-} == truecolor ]]; then
+    accent=$'\033[38;5;209m' second=$'\033[38;5;222m'
+  fi
+  bold=$'\033[1m' green=$'\033[1;32m' red=$'\033[1;31m' reset=$'\033[0m'
 fi
 
 section() {
-  printf '\n%s%s\n  %s%s\n' "$cyan" "$rule" "$1" "$reset"
+  printf '\n  %s◆%s  %s%s%s\n\n' "$accent" "$reset" "$bold" "$1" "$reset"
 }
 
 fail() {
   {
-    printf '\n%s%s\n  Ошибка%s\n' "$red" "$rule" "$reset"
+    printf '\n  %s×  Ошибка%s\n' "$red" "$reset"
     printf '  %s\n' "$@"
     printf '\n'
   } >&2
@@ -43,20 +42,20 @@ esac
 section 'AutoReward · Вход в Steam'
 printf '  %s\n' "$mode"
 
-[[ $EUID == 0 ]] || fail 'Запусти помощник через sudo bash.'
-command -v x11vnc >/dev/null || fail 'Запусти install.sh, чтобы установить x11vnc.'
+[[ $EUID == 0 ]] || fail 'Запустите помощник через sudo bash.'
+command -v x11vnc >/dev/null || fail 'Запустите install.sh, чтобы установить x11vnc.'
 if [[ $tiger == false ]] && { ! command -v websockify >/dev/null || [[ ! -r $web_root/vnc.html ]]; }; then
-  fail 'Сначала обнови AutoReward и запусти install.sh, чтобы установить noVNC.'
+  fail 'Сначала обновите AutoReward и запустите install.sh, чтобы установить noVNC.'
 fi
 
 if ! systemctl is-active --quiet "$service.service" || [[ ! -s $auth_file ]]; then
-  fail 'Графический сеанс ещё не готов. Проверь журнал.' \
+  fail 'Графический сеанс ещё не готов. Проверьте журнал.' \
     "journalctl -u $service -n 30 --no-pager"
 fi
 
 umask 077
 exec 9>/run/rust404promo-login.lock
-flock -n 9 || fail 'Сеанс входа уже запущен. Закрой предыдущий сеанс в SSH через Ctrl+C.'
+flock -n 9 || fail 'Сеанс входа уже запущен. Закройте предыдущий сеанс в SSH через Ctrl+C.'
 
 session_dir="$(mktemp -d)"
 vnc_pid=''
@@ -87,13 +86,13 @@ vnc_log="$session_dir/x11vnc.log"
 web_log="$session_dir/websockify.log"
 
 section '1/3 · Временный пароль'
-printf '  %s\n' 'Придумай пароль из 8 латинских букв и цифр.' \
-  'Введи его дважды. На вопрос Write password нажми Enter.'
+printf '  %s\n' 'Придумайте пароль из 8 латинских букв и цифр.' \
+  'Введите его дважды. На вопрос Write password нажмите Enter.'
 runuser -u "$service" -- x11vnc -storepasswd "$password_file" || fail 'Временный пароль не создан.'
 [[ -s $password_file ]] || fail 'Временный пароль не создан.'
 
 section '2/3 · Запуск подключения'
-printf '  %s\n' 'Дождись сообщения «Подключение готово».'
+printf '  %s\n' 'Дождитесь сообщения «Подключение готово».'
 runuser -u "$service" -- x11vnc -norc -display :99 -auth "$auth_file" \
   -localhost -listen 127.0.0.1 -no6 -rfbport "$vnc_port" -rfbauth "$password_file" \
   -forever -noshm >"$vnc_log" 2>&1 9>&- &
@@ -111,9 +110,9 @@ fi
 
 ready=false
 for ((i = 0; i < 50; i++)); do
-  if ! kill -0 "${pids[@]}" 2>/dev/null; then
-    break
-  fi
+  for pid in "${pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || break 2
+  done
   if grep -Fqx "PORT=$vnc_port" "$vnc_log" &&
      { [[ $tiger == true ]] ||
        curl --noproxy '*' -fsS --max-time 1 -o /dev/null "http://127.0.0.1:$web_port/vnc.html" 2>/dev/null; }; then
@@ -124,21 +123,21 @@ for ((i = 0; i < 50; i++)); do
 done
 if [[ $ready == false ]]; then
   tail -n 8 "${logs[@]}" >&2
-  fail 'Не удалось открыть сеанс входа. Проверь сообщения выше.'
+  fail 'Не удалось открыть сеанс входа. Проверьте сообщения выше.'
 fi
 
 section '3/3 · Подключение готово'
 if [[ $tiger == true ]]; then
-  printf '  В TigerVNC на своём компьютере введи адрес с двумя двоеточиями\n\n'
-  printf '    %s127.0.0.1::15900%s\n' "$cyan" "$reset"
+  printf '  В TigerVNC на своём компьютере введите адрес с двумя двоеточиями\n\n'
+  printf '    %s127.0.0.1::15900%s\n' "$second" "$reset"
 else
-  printf '  Открой адрес в браузере на своём компьютере\n\n'
-  printf '    %shttp://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale%s\n' "$cyan" "$reset"
+  printf '  Откройте адрес в браузере на своём компьютере\n\n'
+  printf '    %shttp://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale%s\n' "$second" "$reset"
 fi
-printf '\n  %s\n' 'Для подключения используй временный пароль. Оставь окно SSH открытым.' \
-  'После входа в Steam закрой просмотр и нажми здесь Ctrl+C.'
-printf '%s%s%s\n\n' "$cyan" "$rule" "$reset"
+printf '\n  %s\n' 'Для подключения используйте временный пароль. Оставьте окно SSH открытым.' \
+  'После входа в Steam закройте просмотр и нажмите здесь Ctrl+C.'
+printf '\n'
 
 wait -n "${pids[@]}" || true
 tail -n 8 "${logs[@]}" >&2
-fail 'Сеанс входа завершился. Чтобы подключиться снова, повтори команду SSH.'
+fail 'Сеанс входа завершился. Чтобы подключиться снова, повторите команду SSH.'

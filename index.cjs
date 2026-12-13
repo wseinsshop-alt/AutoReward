@@ -107,16 +107,18 @@ async function refreshPromoPage(page, inspectPage, { windowDate, lastAttempt, re
   };
 }
 
-function createPageCheck(page) {
+function createPageCheck(page, alreadyActivated) {
   const signIn = page.getByText(/^(?:войти\s+(?:через|в)\s+steam|вход через steam)$/i)
     .filter({ visible: true }).first();
   const verification = page.getByText(/проверяем[,]?\s*что вы человек/i)
     .filter({ visible: true }).first();
 
-  return async () => {
+  return async ({ beforeClick = false } = {}) => {
     if (await verification.isVisible()) return 'магазин ждёт ручной проверки в Chromium.';
     if (!isPromoPage(page)) return 'открой страницу промокода в Chromium.';
     if (await signIn.isVisible()) return 'магазин просит войти через Steam.';
+    // A previous day's status must not block the first refresh of a new window.
+    if (beforeClick && await alreadyActivated.isVisible()) return 'сегодня код уже активирован.';
     return null;
   };
 }
@@ -150,7 +152,7 @@ async function main() {
       await alreadyActivated.waitFor({ state: 'visible', timeout: 5000 });
       return isPromoPage(page);
     };
-    const inspectPage = createPageCheck(page);
+    const inspectPage = createPageCheck(page, alreadyActivated);
     let wasVisible = false;
     let lastWindow = null;
     let nextCheck = 0;
@@ -175,8 +177,9 @@ async function main() {
           windowDate, lastAttempt, refreshedWindow, needsRecovery,
         });
         ({ refreshedWindow, needsRecovery } = check);
-        if (check.pageProblem) {
-          console.log('Проверка: ' + check.pageProblem);
+        const problem = check.pageProblem || await inspectPage({ beforeClick: true });
+        if (problem) {
+          console.log('Проверка: ' + problem);
           await delay(5000);
           continue;
         }
@@ -203,7 +206,7 @@ async function main() {
       if (canClick && lastAttempt !== windowDate && schedule.currentWindow() === windowDate) {
         lastAttempt = await claimPromo({
           button, windowDate, lastAttempt, readAlreadyActivated,
-          stillEligible: async () => !await inspectPage() && schedule.currentWindow() === windowDate,
+          stillEligible: async () => !await inspectPage({ beforeClick: true }) && schedule.currentWindow() === windowDate,
         });
       }
 
@@ -221,4 +224,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { claimPromo, refreshPromoPage };
+module.exports = { claimPromo, refreshPromoPage, createPageCheck };
