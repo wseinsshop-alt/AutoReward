@@ -40,3 +40,24 @@ test('a login or manual verification page stays open after a failed navigation',
     pageProblem: message, refreshedWindow: null, needsRecovery: true,
   });
 });
+
+test('a redirect to sign-in does not consume the successful refresh', async () => {
+  let problem = null;
+  let loads = 0;
+  const page = {
+    url: () => 'https://store.404rust.ru/promo',
+    reload: async () => {
+      if (++loads === 1) problem = 'Войдите через Steam';
+      return { ok: () => true };
+    },
+  };
+  const inspect = async () => problem;
+  const login = await refreshPromoPage(page, inspect, state);
+  assert.equal(login.refreshedWindow, null);
+  await refreshPromoPage(page, inspect, { ...state, ...login });
+  assert.equal(loads, 1);
+  problem = null;
+  const ready = await refreshPromoPage(page, inspect, { ...state, ...login });
+  assert.equal(ready.refreshedWindow, state.windowDate);
+  assert.equal(loads, 2);
+});

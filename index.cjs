@@ -102,7 +102,7 @@ async function refreshPromoPage(page, inspectPage, { windowDate, lastAttempt, re
   if (!loaded && !pageProblem) pageProblem = 'страница промокода не загрузилась.';
   return {
     pageProblem,
-    refreshedWindow: loaded ? windowDate : refreshedWindow,
+    refreshedWindow: loaded && !pageProblem ? windowDate : refreshedWindow,
     needsRecovery: !loaded,
   };
 }
@@ -131,7 +131,7 @@ async function main() {
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
     const loaded = await openPromoPage(page);
-    let refreshedWindow = loaded ? schedule.currentWindow() : null;
+    let refreshedWindow = loaded && isPromoPage(page) ? schedule.currentWindow() : null;
     let needsRecovery = !loaded;
     if (process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
