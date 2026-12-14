@@ -142,9 +142,19 @@ function idleDelay(date = new Date()) {
   return 60_000 - (date.getTime() % 60_000);
 }
 
+// The installer downloads full Chromium only. Use its built-in headless mode.
+function browserOptions(eco) {
+  return {
+    headless: eco,
+    channel: 'chromium',
+    args: ['--disk-cache-size=33554432'],
+  };
+}
+
 async function main() {
   const schedule = createSchedule();
-  const eco = !schedule.testMode && existsSync('eco.enabled');
+  const eco = !schedule.testMode && (process.env.REWARD_ECO === undefined
+    ? existsSync('eco.enabled') : process.env.REWARD_ECO === '1');
   let lastAttempt = await loadLastAttempt(schedule);
   if (!eco) return runBrowser(schedule, lastAttempt, false);
 
@@ -162,9 +172,7 @@ async function main() {
 }
 
 async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwright').chromium) {
-  const browser = await chromium.launchPersistentContext('./browser-profile', {
-    headless: false, args: ['--disk-cache-size=33554432'],
-  });
+  const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(eco));
 
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
@@ -174,7 +182,7 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
     if (!eco && process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
-    console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
+    if (!eco) console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
     console.log(schedule.testMode
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
       : schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
@@ -257,4 +265,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { idleDelay, runBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { browserOptions, idleDelay, runBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };

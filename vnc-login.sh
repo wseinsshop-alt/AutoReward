@@ -8,13 +8,13 @@ auth_file="$data_dir/Xauthority"
 web_root=/usr/share/novnc
 web_port=6080
 vnc_port=15901
-accent='' second='' bold='' green='' red='' reset=''
+accent='' second='' bold='' red='' reset=''
 if [[ -t 1 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
   accent=$'\033[1;31m' second=$'\033[1;33m'
   if [[ $TERM == *256color* || ${COLORTERM:-} == truecolor ]]; then
     accent=$'\033[38;5;209m' second=$'\033[38;5;222m'
   fi
-  bold=$'\033[1m' green=$'\033[1;32m' red=$'\033[1;31m' reset=$'\033[0m'
+  bold=$'\033[1m' red=$'\033[1;31m' reset=$'\033[0m'
 fi
 
 section() {
@@ -49,6 +49,10 @@ if [[ $tiger == false ]] && { ! command -v websockify >/dev/null || [[ ! -r $web
 fi
 
 if ! systemctl is-active --quiet "$service.service" || [[ ! -s $auth_file ]]; then
+  if [[ -f $data_dir/eco.enabled ]]; then
+    fail 'Для входа нужен графический режим. Отключите экономию и повторите вход.' \
+      "sudo rm -f $data_dir/eco.enabled && sudo systemctl restart $service"
+  fi
   fail 'Графический сеанс ещё не готов. Проверьте журнал.' \
     "journalctl -u $service -n 30 --no-pager"
 fi
@@ -60,6 +64,8 @@ flock -n 9 || fail 'Сеанс входа уже запущен. Закройт�
 session_dir="$(mktemp -d)"
 vnc_pid=''
 web_pid=''
+# Called indirectly by the EXIT trap.
+# shellcheck disable=SC2329
 cleanup() {
   local pid
   for pid in "$web_pid" "$vnc_pid"; do

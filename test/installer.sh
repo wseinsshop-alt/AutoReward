@@ -11,6 +11,24 @@ preview=$(COLUMNS=80 bash install.sh --preview)
 [[ $preview == *'04/04'* && $preview == *'journalctl -u rust404promo '* ]]
 [[ $preview != *$'\033'* ]]
 bash -n vnc-login.sh
+bash -n start.sh
+launcher="$PWD/start.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+(
+  cd "$tmp"
+  unset PROMO_TEST_MODE
+  cat > xvfb-run <<'MOCK'
+#!/bin/bash
+echo "display=$REWARD_ECO"
+MOCK
+  chmod +x xvfb-run
+  export PATH="$tmp:$PATH"
+  [[ $(bash "$launcher" false) == display=0 ]]
+  touch eco.enabled
+  [[ $(bash "$launcher" bash -c 'echo "$REWARD_ECO"') == 1 ]]
+  [[ $(PROMO_TEST_MODE=1 bash "$launcher" false) == display=0 ]]
+)
 [[ $preview == *'03:01  →  03:03'* && $preview == *'16080:127.0.0.1:6080'* ]]
 compact=$(COLUMNS=28 bash install.sh --preview)
 [[ $compact != *'█'* && $compact == *'AutoReward'* ]]

@@ -223,7 +223,7 @@ case "$(uname -m)" in
   *) fail 'Поддерживаются процессоры x86_64 и aarch64.' ;;
 esac
 
-app_files=(index.cjs schedule.cjs package.json package-lock.json vnc-login.sh)
+app_files=(index.cjs schedule.cjs package.json package-lock.json vnc-login.sh start.sh)
 for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
@@ -407,7 +407,7 @@ Environment=PROMO_TIME_ZONE=$zone
 Environment=PROMO_WINDOW_MINUTES=$window
 Environment=PROMO_INTERVAL_MINUTES=$interval
 UMask=0077
-ExecStart=/usr/bin/xvfb-run -n 99 -f $data_dir/Xauthority -s "-screen 0 1280x900x24 -nolisten tcp" $node $app_dir/current/index.cjs
+ExecStart=/bin/bash $app_dir/current/start.sh $node $app_dir/current/index.cjs
 Restart=always
 RestartSec=15
 
