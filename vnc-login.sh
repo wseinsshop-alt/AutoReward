@@ -79,6 +79,10 @@ cleanup() {
     fi
   done
   rm -rf -- "$session_dir"
+  if [[ -n $vnc_pid && -f /opt/h1reward/current/slot.cjs &&
+        ! -f $data_dir/login.enabled && ! -e /run/systemd/system/$service.service.d/90-test.conf ]]; then
+    systemctl try-restart "$service.service" || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT

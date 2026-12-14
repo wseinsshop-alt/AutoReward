@@ -446,6 +446,9 @@ switch_release() {
   rmdir -- "$link_dir"
 }
 
+first_slot=false
+[[ -f $app_dir/current/slot.cjs ]] || first_slot=true
+
 switch_release "$release"
 keep_release=true
 start_service() {
@@ -492,4 +495,12 @@ if [[ $test_mode == true ]]; then
 else
   schedule_summary
 fi
+if [[ $first_slot == true && -f /opt/h1reward/current/slot.cjs &&
+      -f /var/lib/h1reward/browser-profile/Default/Preferences &&
+      ! -f /var/lib/h1reward/login.enabled && ! -f /var/lib/h1reward/eco.enabled &&
+      ! -e /run/systemd/system/h1reward.service.d/90-test.conf ]] &&
+   ! pgrep -u h1reward -x x11vnc >/dev/null 2>&1; then
+  systemctl try-restart h1reward.service || printf 'Проверьте состояние службы h1reward.\n' >&2
+fi
+
 next_steps
