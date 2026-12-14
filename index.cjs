@@ -1,4 +1,4 @@
-const { chromium, errors } = require('playwright');
+const { existsSync } = require('node:fs');
 const { execFile } = require('node:child_process');
 const { constants, copyFile, readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -39,7 +39,7 @@ async function saveLastAttempt(date, file = attemptFile) {
 }
 
 function timedOutBeforeInput(error) {
-  if (!(error instanceof errors.TimeoutError)) return false;
+  if (!(error instanceof require('playwright').errors.TimeoutError)) return false;
   // The pinned Playwright version logs this marker before it sends mouse input.
   // If the log format changes or delivery is uncertain, keep the attempt recorded.
   const actionLog = stripVTControlCharacters(error.message).split('Call log:\n')[1] ?? '';
@@ -137,11 +137,33 @@ function createPageCheck(page, alreadyActivated) {
   };
 }
 
+// Wake on the next minute boundary, including across timezone changes.
+function idleDelay(date = new Date()) {
+  return 60_000 - (date.getTime() % 60_000);
+}
+
 async function main() {
   const schedule = createSchedule();
+  const eco = !schedule.testMode && existsSync('eco.enabled');
   let lastAttempt = await loadLastAttempt(schedule);
+  if (!eco) return runBrowser(schedule, lastAttempt, false);
+
+  console.log('Экономный режим. Chromium запускается только в окне проверки.');
+  if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
+  for (;;) {
+    const current = schedule.currentWindow();
+    if (current && current !== lastAttempt) {
+      await runBrowser(schedule, lastAttempt, true);
+      // The persisted marker stays authoritative even after an uncertain click.
+      lastAttempt = await loadLastAttempt(schedule);
+    }
+    await delay(idleDelay());
+  }
+}
+
+async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwright').chromium) {
   const browser = await chromium.launchPersistentContext('./browser-profile', {
-    headless: false,
+    headless: false, args: ['--disk-cache-size=33554432'],
   });
 
   try {
@@ -149,7 +171,7 @@ async function main() {
     const loaded = await openPromoPage(page);
     let refreshedWindow = loaded && isPromoPage(page) ? schedule.currentWindow() : null;
     let needsRecovery = !loaded;
-    if (process.env.NOTIFY_SOCKET) {
+    if (!eco && process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
     console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
@@ -167,7 +189,6 @@ async function main() {
       return isPromoPage(page);
     };
     const inspectPage = createPageCheck(page, alreadyActivated);
-    let wasVisible = false;
     let lastWindow = null;
     let nextCheck = 0;
 
@@ -179,37 +200,35 @@ async function main() {
       if (!schedule.testMode && windowDate !== lastWindow) nextCheck = 0;
       lastWindow = windowDate;
 
+      if (!windowDate || (!schedule.testMode && windowDate === lastAttempt)) {
+        if (eco) return;
+        await delay(idleDelay());
+        continue;
+      }
+
       const now = performance.now();
-      if (windowDate && (now < nextCheck || (!schedule.testMode && lastAttempt === windowDate))) {
+      if (now < nextCheck) {
         await delay(5000);
         continue;
       }
-      if (windowDate) nextCheck = now + schedule.interval * 60_000;
-
-      if (windowDate) {
-        const check = await refreshPromoPage(page, inspectPage, {
-          windowDate, lastAttempt, refreshedWindow, needsRecovery,
-        });
-        ({ refreshedWindow, needsRecovery } = check);
-        const problem = check.pageProblem || await inspectPage({ beforeClick: true });
-        if (problem) {
-          console.log('Проверка: ' + problem);
-          await delay(5000);
-          continue;
-        }
+      nextCheck = now + schedule.interval * 60_000;
+      const check = await refreshPromoPage(page, inspectPage, {
+        windowDate, lastAttempt, refreshedWindow, needsRecovery,
+      });
+      ({ refreshedWindow, needsRecovery } = check);
+      const problem = check.pageProblem || await inspectPage({ beforeClick: true });
+      if (problem) {
+        console.log('Проверка: ' + problem);
+        await delay(5000);
+        continue;
       }
 
       const buttonCount = isPromoPage(page) ? await button.count() : 0;
       const isVisible = buttonCount === 1;
-      if (isVisible && !wasVisible && !windowDate) {
-        console.log('Кнопка найдена. Ожидание окна запуска.');
-      }
-      wasVisible = isVisible;
-
-      const canClick = windowDate && isVisible &&
+      const canClick = isVisible &&
         await button.click({ trial: true, timeout: 1000 }).then(() => true, () => false);
 
-      if (schedule.testMode || (windowDate && !canClick)) {
+      if (schedule.testMode || !canClick) {
         const status = canClick ? 'кнопка доступна.'
           : buttonCount > 1 ? 'найдено несколько видимых кнопок.'
           : 'кнопка пока недоступна.';
@@ -238,4 +257,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { idleDelay, runBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };

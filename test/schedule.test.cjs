@@ -66,3 +66,9 @@ test('test mode checks every two minutes outside the configured window', () => {
   assert.equal(normalSchedule.interval, 7);
   assert.equal(normalSchedule.currentWindow(afterWindow), null);
 });
+
+test('idle polling wakes at the next minute boundary even across midnight', () => {
+  const { idleDelay } = require('../index.cjs');
+  assert.equal(idleDelay(new Date('2026-12-31T23:59:59.950Z')), 50);
+  assert.equal(idleDelay(new Date('2027-01-01T00:00:00Z')), 60000);
+});

@@ -374,7 +374,7 @@ for file in "${app_files[@]}"; do
   install -m 0644 "$source_dir/$file" "$release/$file"
 done
 (
-  cd -- "$release" && task 'Зависимости приложения' npm ci --ignore-scripts --no-audit --no-fund
+  cd -- "$release" && task 'Зависимости приложения' npm ci --cache "$downloads/npm-cache" --ignore-scripts --no-audit --no-fund
 ) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
 task 'Системные библиотеки Chromium' "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'

@@ -78,3 +78,19 @@ test('the already activated status blocks another click even when the button is 
   assert.equal(result.refreshedWindow, state.windowDate);
   assert.equal(await inspect({ beforeClick: true }), null);
 });
+
+test('eco closes the browser when the window ends during startup', async () => {
+  const { runBrowser } = require('../index.cjs');
+  const locator = { filter() { return this; }, first() { return this; } };
+  const page = {
+    goto: async () => ({ ok: () => true }),
+    url: () => 'https://store.404rust.ru/promo',
+    getByRole: () => locator, getByText: () => locator, isClosed: () => false,
+  };
+  let closed = 0;
+  const chromium = { launchPersistentContext: async () => ({
+    pages: () => [page], close: async () => { closed++; },
+  }) };
+  await runBrowser({currentWindow: () => null}, '', true, chromium);
+  assert.equal(closed, 1);
+});
