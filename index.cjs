@@ -147,7 +147,7 @@ function browserOptions(eco) {
   return {
     headless: eco,
     channel: 'chromium',
-    args: ['--disk-cache-size=33554432'],
+    args: ['--disk-cache-size=8388608'],
   };
 }
 
@@ -163,7 +163,9 @@ async function main() {
   for (;;) {
     const current = schedule.currentWindow();
     if (current && current !== lastAttempt) {
-      await runBrowser(schedule, lastAttempt, true);
+      await require('./slot.cjs')(async () => {
+        if (schedule.currentWindow() === current) await runBrowser(schedule, lastAttempt, true);
+      });
       // The persisted marker stays authoritative even after an uncertain click.
       lastAttempt = await loadLastAttempt(schedule);
     }

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # WorkingDirectory is the service's private data directory.
 set -euo pipefail
-if [[ -f eco.enabled && ${PROMO_TEST_MODE:-0} != 1 ]]; then
+paired=false
+if [[ -f /opt/h1reward/current/slot.cjs && -f browser-profile/Default/Preferences && ! -f login.enabled ]]; then
+  paired=true
+fi
+if [[ ( -f eco.enabled || $paired == true ) && ${PROMO_TEST_MODE:-0} != 1 ]]; then
   export REWARD_ECO=1
   exec "$@"
 fi

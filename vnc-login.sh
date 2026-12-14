@@ -49,9 +49,9 @@ if [[ $tiger == false ]] && { ! command -v websockify >/dev/null || [[ ! -r $web
 fi
 
 if ! systemctl is-active --quiet "$service.service" || [[ ! -s $auth_file ]]; then
-  if [[ -f $data_dir/eco.enabled ]]; then
+  if [[ -f $data_dir/eco.enabled || ( -f /opt/h1reward/current/slot.cjs && ! -f $data_dir/login.enabled ) ]]; then
     fail 'Для входа нужен графический режим. Отключите экономию и повторите вход.' \
-      "sudo rm -f $data_dir/eco.enabled && sudo systemctl restart $service"
+      "sudo touch $data_dir/login.enabled && sudo rm -f $data_dir/eco.enabled && sudo systemctl restart $service"
   fi
   fail 'Графический сеанс ещё не готов. Проверьте журнал.' \
     "journalctl -u $service -n 30 --no-pager"

@@ -223,7 +223,7 @@ case "$(uname -m)" in
   *) fail 'Поддерживаются процессоры x86_64 и aarch64.' ;;
 esac
 
-app_files=(index.cjs schedule.cjs package.json package-lock.json vnc-login.sh start.sh)
+app_files=(slot.cjs index.cjs schedule.cjs package.json package-lock.json vnc-login.sh start.sh)
 for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
@@ -378,9 +378,16 @@ done
 ) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
 task 'Системные библиотеки Chromium' "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
-task 'Проверка и загрузка Chromium' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$data_dir/.cache/ms-playwright" "$node" "$playwright_cli" install --no-shell chromium ||
-  fail 'Не удалось установить Chromium. Подробности выше.'
-task 'Проверка Chromium от имени службы' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$data_dir/.cache/ms-playwright" "$node" -e '
+# Shared, read-only browser build. Never share cookies or profile directories.
+pw_version=$("$node" -p "require('$release/node_modules/playwright/package.json').version")
+browser_dir="/opt/reward-chromium/$pw_version"
+install -d -m 0755 /opt/reward-chromium "$browser_dir"
+(
+  umask 022
+  flock -x 8
+  task 'Проверка и загрузка Chromium' env PLAYWRIGHT_BROWSERS_PATH="$browser_dir" PLAYWRIGHT_SKIP_BROWSER_GC=1 "$node" "$playwright_cli" install --no-shell chromium
+) 8>/opt/reward-chromium/install.lock || fail 'Не удалось установить Chromium.'
+task 'Проверка Chromium от имени службы' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$browser_dir" "$node" -e '
   const { chromium } = require(process.argv[1])
   require("node:child_process").execFileSync(chromium.executablePath(), ["--version"], { timeout: 15000 })
 ' "$release/node_modules/playwright" || fail 'Chromium не запустился. Проверьте библиотеки, права и разрешение на запуск файлов в каталоге службы.'
@@ -399,7 +406,7 @@ TimeoutStartSec=90s
 User=$service
 WorkingDirectory=$data_dir
 Environment=HOME=$data_dir
-Environment=PLAYWRIGHT_BROWSERS_PATH=$data_dir/.cache/ms-playwright
+Environment=PLAYWRIGHT_BROWSERS_PATH=$browser_dir
 Environment=LANG=C.UTF-8
 Environment=PROMO_HOUR=$hour
 Environment=PROMO_MINUTE=$minute
