@@ -1,6 +1,6 @@
 const { chromium, errors } = require('playwright');
 const { execFile } = require('node:child_process');
-const { readFile, rename, writeFile } = require('node:fs/promises');
+const { constants, copyFile, readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify, stripVTControlCharacters } = require('node:util');
 const { createSchedule } = require('./schedule.cjs');
@@ -8,20 +8,34 @@ const { createSchedule } = require('./schedule.cjs');
 const runFile = promisify(execFile);
 const promoUrl = new URL('https://store.404rust.ru/promo');
 const attemptFile = 'last-attempt.txt';
-const temporaryAttemptFile = attemptFile + '.tmp';
 
-async function loadLastAttempt() {
+async function loadLastAttempt(schedule, file = attemptFile) {
+  let raw;
   try {
-    return (await readFile(attemptFile, 'utf8')).trim();
+    raw = await readFile(file, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return '';
   }
+  // An intentional rollback of the very first attempt writes one newline.
+  if (raw === '\n') return '';
+  const date = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const parsed = new Date(date);
+    if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date) return date;
+  }
+  const backup = file + '.corrupt-' + Date.now();
+  await copyFile(file, backup, constants.COPYFILE_EXCL);
+  const blocked = schedule.currentWindow() ?? '';
+  await saveLastAttempt(blocked, file);
+  console.warn('Повреждённая отметка сохранена в', backup,
+    blocked ? 'Текущее окно пропущено.' : 'Ожидание следующего окна.');
+  return blocked;
 }
 
-async function saveLastAttempt(date) {
-  await writeFile(temporaryAttemptFile, date + '\n', { mode: 0o600 });
-  await rename(temporaryAttemptFile, attemptFile);
+async function saveLastAttempt(date, file = attemptFile) {
+  await writeFile(file + '.tmp', date + '\n', { mode: 0o600, flush: true });
+  await rename(file + '.tmp', file);
 }
 
 function timedOutBeforeInput(error) {
@@ -125,7 +139,7 @@ function createPageCheck(page, alreadyActivated) {
 
 async function main() {
   const schedule = createSchedule();
-  let lastAttempt = await loadLastAttempt();
+  let lastAttempt = await loadLastAttempt(schedule);
   const browser = await chromium.launchPersistentContext('./browser-profile', {
     headless: false,
   });
@@ -224,4 +238,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };

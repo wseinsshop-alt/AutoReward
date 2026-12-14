@@ -2,6 +2,7 @@ node_modules/
 browser-profile/
 last-attempt.txt
 last-attempt.txt.tmp
+last-attempt.txt.corrupt-*
 Xauthority
 .env
 *.log
