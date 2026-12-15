@@ -268,9 +268,10 @@ section 'Настройка расписания'
 printf '  Enter оставляет значение в квадратных скобках.\n\n'
 while true; do
   time="$(prompt 'Время старта (ЧЧ:ММ)' "$default_time")" || exit 1
-  if [[ $time =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]]; then
-    hour="${BASH_REMATCH[1]}"
+  if [[ $time =~ ^[[:space:]]*([01]?[0-9]|2[0-3]):([0-5][0-9])[[:space:]]*$ ]]; then
+    printf -v hour '%02d' "$((10#${BASH_REMATCH[1]}))"
     minute="${BASH_REMATCH[2]}"
+    time="$hour:$minute"
     break
   fi
   printf '    Введите время от 00:00 до 23:59.\n' >&2
