@@ -153,7 +153,9 @@ prompt() {
   printf '  %s[%s]%s  ›  ' "$second" "$2" "$reset" >&2
   IFS= read -r answer || fail 'Ввод прерван.'
   answer="${answer%$'\r'}"
-  answer="${answer:-$2}"
+  answer="${answer#"${answer%%[![:space:]]*}"}"
+  answer="${answer%"${answer##*[![:space:]]}"}"
+  answer="${answer:-${3-$2}}"
   if [[ ! -t 0 ]]; then
     printf '%s\n' "$answer" >&2
   fi
@@ -227,6 +229,9 @@ app_files=(slot.cjs index.cjs schedule.cjs package.json package-lock.json vnc-lo
 for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
+
+exec 9>/run/rust404promo-install.lock
+flock -n 9 || fail 'Другой экземпляр установщика уже запущен.'
 
 saved_setting() {
   local value=''
@@ -316,8 +321,6 @@ case "${answer,,}" in
   *) printf '\n  Установка отменена.\n'; exit 0 ;;
 esac
 
-exec 9>/run/rust404promo-install.lock
-flock -n 9 || fail 'Другой экземпляр установщика уже запущен.'
 
 # Keep package prompts from interrupting an SSH install or restarting sshd.
 stage 1
