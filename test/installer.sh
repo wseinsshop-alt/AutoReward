@@ -4,6 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export NO_COLOR=1 LC_ALL=C.UTF-8
 bash -n install.sh
+grep -Fq 'flock -w 900 7' install.sh
+grep -Fq 'executablePath: chromium.executablePath()' install.sh
+grep -Fq 'web_port=6080' vnc-login.sh
+grep -Fq 'vnc_port=15901' vnc-login.sh
+grep -Fq 'xvfb-run -n 99' start.sh
 help=$(bash install.sh --help)
 [[ $help == *--preview* ]]
 preview=$(COLUMNS=80 bash install.sh --preview)
