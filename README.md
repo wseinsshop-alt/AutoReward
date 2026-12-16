@@ -245,7 +245,9 @@ systemctl daemon-reload && systemctl restart rust404promo
 ```bash
 npm ci
 npm test
-bash -n install.sh && bash -n start.sh && bash -n vnc-login.sh
+bash test/installer.sh
+for file in install.sh update.sh start.sh vnc-login.sh; do bash -n "$file"; done
+for file in index.cjs schedule.cjs slot.cjs; do node --check "$file"; done
 ```
 
 ## Лицензия
