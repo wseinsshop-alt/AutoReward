@@ -10,6 +10,13 @@ if [[ -e "$auth_file" && ! -O "$auth_file" ]]; then
 fi
 umask 0077
 
+# Root's temporary VNC session marker overrides automatic eco mode.
+if [[ -r /run/rust404promo-manual ]] && read -r owner < /run/rust404promo-manual &&
+   [[ $owner =~ ^[1-9][0-9]*$ && -d /proc/$owner ]]; then
+  export REWARD_MANUAL=1 REWARD_ECO=0
+  exec xvfb-run -n 99 -f "$auth_file" -s "-screen 0 1280x900x24 -nolisten tcp" "$@"
+fi
+unset REWARD_MANUAL
 paired=false
 if [[ -f /opt/h1reward/current/slot.cjs && -f browser-profile/Default/Preferences && ! -f login.enabled ]]; then
   paired=true
