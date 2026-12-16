@@ -87,12 +87,13 @@ function isPromoPage(page) {
 
 async function openPromoPage(page, refresh = false) {
   try {
-    const options = { waitUntil: 'domcontentloaded', timeout: 20_000 };
+    const options = { waitUntil: 'domcontentloaded', timeout: 45_000 };
     const response = refresh ? await page.reload(options) : await page.goto(promoUrl.href, options);
     if (response?.ok()) return true;
     console.warn('Страница промокода: ' + (response ? 'HTTP ' + response.status() : 'нет ответа') + '.');
   } catch (error) {
-    console.warn('Страница промокода не загрузилась (' + error.name + ').');
+    const code = String(error.message || '').match(/(?:net::)?ERR_[A-Z0-9_]+/)?.[0];
+    console.warn('Страница промокода не загрузилась (' + error.name + (code ? ': ' + code : '') + ').');
   }
   console.warn('Открой Chromium на VPS через помощник для входа.');
   return false;
@@ -156,6 +157,7 @@ async function main() {
   const eco = !schedule.testMode && (process.env.REWARD_ECO === undefined
     ? existsSync('eco.enabled') : process.env.REWARD_ECO === '1');
   let lastAttempt = await loadLastAttempt(schedule);
+  if (process.env.REWARD_MANUAL === '1') return runManualBrowser();
   if (!eco) return runBrowser(schedule, lastAttempt, false);
 
   console.log('Экономный режим. Chromium запускается только в окне проверки.');
@@ -173,17 +175,35 @@ async function main() {
   }
 }
 
+// The manual session does not run the scheduler or interfere with user navigation.
+async function runManualBrowser(chromium = require('playwright').chromium) {
+  const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(false));
+  try {
+    const page = browser.pages()[0] ?? await browser.newPage();
+    if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
+    console.log('Ручной вход: автоматические действия приостановлены.');
+    await openPromoPage(page);
+    await new Promise(resolve => {
+      browser.once('close', resolve);
+      if (browser.pages().length === 0) resolve();
+      process.once('SIGTERM', () => browser.close().catch(resolve));
+    });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
 async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwright').chromium) {
   const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(eco));
 
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
-    const loaded = await openPromoPage(page);
-    let refreshedWindow = loaded && isPromoPage(page) ? schedule.currentWindow() : null;
-    let needsRecovery = !loaded;
     if (!eco && process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
+    const loaded = await openPromoPage(page);
+    let refreshedWindow = loaded && isPromoPage(page) ? schedule.currentWindow() : null;
+    let needsRecovery = !loaded;
     if (!eco) console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
     console.log(schedule.testMode
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
@@ -212,6 +232,11 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
 
       if (!windowDate || (!schedule.testMode && windowDate === lastAttempt)) {
         if (eco) return;
+        // Only retry a failed initial navigation on a browser error/blank page.
+        // Leave sign-in and manual verification pages untouched.
+        if (needsRecovery && recoverableBrowserPage(page.url())) {
+          needsRecovery = !await openPromoPage(page);
+        }
         await delay(idleDelay());
         continue;
       }
@@ -267,4 +292,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { browserOptions, idleDelay, runBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
