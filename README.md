@@ -17,16 +17,21 @@ AutoReward проверяет страницу промокода 404 Rust по 
 
 ## Автообновление
 
-Выполните из свежей копии этого репозитория после установки и входа. Требуются Git и работающий systemd. Задание cron.daily запускает код из main с правами root. Включайте только для доверенного репозитория. Первая проверка переустановит службу с сохранением расписания, затем установка повторится только при новом коммите. Остановленная служба и режим ручного входа с login.enabled пропускаются.
+Включайте эту функцию только если доверяете репозиторию: ежедневное задание запускает установщик из ветки `main` с правами root. Оно обновляет службу только при новом коммите; если служба остановлена или включён ручной режим входа (`login.enabled`), обновление пропускается.
+
+После установки и первого входа выполните команды **на VPS из-под root**. Важно перейти в каталог клона: иначе команда `install` не найдёт `update.sh`.
 
 ```bash
-sudo apt-get install -y git cron
-sudo systemctl enable --now cron
-sudo install -m 755 update.sh /etc/cron.daily/rust404promo-update
-sudo /etc/cron.daily/rust404promo-update
+apt-get update && apt-get install -y git cron
+systemctl enable --now cron
+cd /root/AutoReward
+install -m 755 "$PWD/update.sh" /etc/cron.daily/autoreward-update
+/etc/cron.daily/autoreward-update
 ```
 
-Отключить ежедневную проверку можно командой `sudo chmod -x /etc/cron.daily/rust404promo-update`.
+Если репозиторий находится не в `/root/AutoReward`, замените путь на фактический каталог. Для повторного получения исходников используйте `git -C /root/AutoReward pull --ff-only`, а не повторный `git clone` в уже существующую папку.
+
+Отключить ежедневную проверку можно командой `chmod -x /etc/cron.daily/autoreward-update`. Проверить её вручную — `/etc/cron.daily/autoreward-update`.
 
 <a id="requirements"></a>
 ## Системные требования
@@ -103,9 +108,21 @@ ssh root@SERVER_IP
 На сервере выполните команду.
 
 ```bash
-apt-get update && apt-get install -y git ca-certificates &&
-git clone https://github.com/wseinsshop-alt/AutoReward.git &&
-cd AutoReward && bash install.sh
+set -e
+apt-get update
+apt-get install -y git ca-certificates
+
+if [ -d /root/AutoReward/.git ]; then
+  git -C /root/AutoReward pull --ff-only
+elif [ ! -e /root/AutoReward ]; then
+  git clone https://github.com/wseinsshop-alt/AutoReward.git /root/AutoReward
+else
+  echo "/root/AutoReward существует, но это не Git-репозиторий. Переименуйте папку или выберите другой путь." >&2
+  exit 1
+fi
+
+cd /root/AutoReward
+bash install.sh
 ```
 
 Укажите время первой проверки, часовой пояс, длительность окна и интервал. Enter сохраняет предложенное значение. Подтвердите установку словом `да` или `yes`. После запуска службы `rust404promo` введите `exit` и перейдите к входу через Steam.
@@ -214,6 +231,9 @@ systemctl daemon-reload && systemctl restart rust404promo
 | Установка останавливается с `ENOSPC` | Проверьте `df -h / /tmp`. Для скачивания и распаковки Chromium требуется свободное место. |
 | Страница удалённого доступа не открывается | Дождитесь строки «Подключение готово» и оставьте SSH открытым. Если локальный порт `16080` занят, закройте предыдущий туннель. |
 | TigerVNC показывает `10061` | [Запустите SSH-туннель для TigerVNC](#вход-через-steam). Проверьте адрес `127.0.0.1::15900` и строку «Подключение готово». |
+| `x11vnc` сообщает об ошибке Xauthority или не открывает `:99` | Включите графический режим и перезапустите службу: `sudo touch /var/lib/rust404promo/login.enabled && sudo rm -f /var/lib/rust404promo/eco.enabled && sudo systemctl restart rust404promo`. Затем повторите SSH-команду. Если ошибка останется, проверьте `pgrep -af 'Xvfb :99'` и `journalctl -u rust404promo -n 40 --no-pager`. |
+| `install: cannot stat 'update.sh'` | Перейдите в каталог репозитория перед установкой задания: `cd /root/AutoReward`, затем используйте `install -m 755 "$PWD/update.sh" /etc/cron.daily/autoreward-update`. |
+| `git clone` сообщает, что `AutoReward` уже существует | Не удаляйте папку. Обновите существующий клон: `git -C /root/AutoReward pull --ff-only`. |
 | Магазин просит вход или ручную проверку | [Откройте Chromium на VPS](#вход-через-steam), пройдите проверку и вернитесь на страницу промокода. |
 | В журнале пропуск активации | Посмотрите последние записи через `journalctl` и проверьте, что страница промокода доступна в исходной вкладке Chromium. |
 | Попытка за сегодня уже записана | Сверьте баланс и историю магазина. Служба учитывает сохранённую отметку предыдущей попытки. |
@@ -225,7 +245,7 @@ systemctl daemon-reload && systemctl restart rust404promo
 ```bash
 npm ci
 npm test
-bash -n install.sh && bash -n vnc-login.sh
+bash -n install.sh && bash -n start.sh && bash -n vnc-login.sh
 ```
 
 ## Лицензия
