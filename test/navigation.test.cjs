@@ -103,7 +103,7 @@ test('manual browser opens the page without running scheduled click logic', asyn
   const page = { goto: async (target) => {
     assert.equal(target, 'https://store.404rust.ru/promo');
     navigated = true;
-    setImmediate(() => browser.emit('close'));
+    browser.emit('close');
     return { ok: () => true };
   } };
   browser.pages = () => [page];
