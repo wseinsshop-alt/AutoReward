@@ -153,11 +153,11 @@ function browserOptions(eco) {
 }
 
 async function main() {
+  if (process.env.REWARD_MANUAL === '1') return runManualBrowser();
   const schedule = createSchedule();
   const eco = !schedule.testMode && (process.env.REWARD_ECO === undefined
     ? existsSync('eco.enabled') : process.env.REWARD_ECO === '1');
   let lastAttempt = await loadLastAttempt(schedule);
-  if (process.env.REWARD_MANUAL === '1') return runManualBrowser();
   if (!eco) return runBrowser(schedule, lastAttempt, false);
 
   console.log('Экономный режим. Chromium запускается только в окне проверки.');
@@ -178,17 +178,21 @@ async function main() {
 // The manual session does not run the scheduler or interfere with user navigation.
 async function runManualBrowser(chromium = require('playwright').chromium) {
   const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(false));
+  let finish;
+  const closed = new Promise(resolve => { finish = resolve; });
+  const stop = () => { browser.close().catch(finish); };
+  browser.once('close', finish);
+  process.once('SIGTERM', stop);
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
     if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
     console.log('Ручной вход: автоматические действия приостановлены.');
     await openPromoPage(page);
-    await new Promise(resolve => {
-      browser.once('close', resolve);
-      if (browser.pages().length === 0) resolve();
-      process.once('SIGTERM', () => browser.close().catch(resolve));
-    });
+    if (browser.pages().length === 0) finish();
+    await closed;
   } finally {
+    process.removeListener('SIGTERM', stop);
+    browser.removeListener('close', finish);
     await browser.close().catch(() => {});
   }
 }
