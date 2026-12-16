@@ -321,6 +321,10 @@ case "${answer,,}" in
   *) printf '\n  Установка отменена.\n'; exit 0 ;;
 esac
 
+# AutoReward and H1Reward share system packages and a versioned Chromium build.
+# Serialize full installs so apt, AppArmor, and the shared browser cache cannot race.
+exec 7>/run/reward-install.lock
+flock -w 900 7 || fail 'Не удалось дождаться общего установщика AutoReward/H1Reward.'
 
 # Keep package prompts from interrupting an SSH install or restarting sshd.
 stage 1
@@ -403,7 +407,8 @@ install -d -m 0755 /opt/reward-chromium "$browser_dir"
 ) 8>/opt/reward-chromium/install.lock || fail 'Не удалось установить Chromium.'
 task 'Проверка запуска Chromium от имени службы' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$browser_dir" "$node" -e '
   const { chromium } = require(process.argv[1])
-  chromium.launch({ headless: true, timeout: 20000 })
+  // --no-shell installs full Chromium, not the optional headless-shell binary.
+  chromium.launch({ headless: true, executablePath: chromium.executablePath(), timeout: 20000 })
     .then(browser => browser.close())
     .catch(error => { console.error(error.message); process.exitCode = 1 })
 ' "$release/node_modules/playwright" || fail 'Chromium не запускается от имени службы. Проверьте библиотеки, права и разрешение на запуск файлов в каталоге службы.'
