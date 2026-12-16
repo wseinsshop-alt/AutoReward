@@ -44,4 +44,34 @@ if bash install.sh --preview --invalid >/dev/null 2>&1; then exit 1; fi
 while IFS= read -r line; do
   [[ $line == '  sudo '* || $line == '  ssh '* || ${#line} -le 28 ]]
 done <<<"$compact"
+# Test the installer helpers without touching the actual package database.
+(
+  source <(sed -n '/^apt_retry() {$/,/^apt_task() {$/p' install.sh | sed '$d')
+  tmp="$(mktemp -d)"
+  trap 'rm -rf -- "$tmp"' EXIT
+  export count_file="$tmp/count"
+  sleep() { :; }
+  mock_apt() {
+    local n=0
+    [[ ! -f $count_file ]] || read -r n < "$count_file"
+    printf '%s\n' "$((n+1))" > "$count_file"
+    if (( n < 2 )); then
+      echo 'E: Could not get lock /var/lib/dpkg/lock-frontend' >&2
+      return 100
+    fi
+    return 0
+  }
+  apt_retry mock_apt
+  [[ $(cat "$count_file") == 3 ]]
+  mock_failure() { echo 'E: Unable to locate package' >&2; return 100; }
+  if apt_retry mock_failure; then exit 1; else [[ $? == 100 ]]; fi
+  mock_nested() {
+    [[ -f $APT_CONFIG && $DEBIAN_FRONTEND == noninteractive ]]
+    grep -Fq 'DPkg::Lock::Timeout "120";' "$APT_CONFIG"
+    apt-config dump | grep -F 'DPkg::Lock::Timeout "120";' >/dev/null
+  }
+  chromium_dependencies mock_nested
+  grep -Fq "chromium_dependencies" install.sh
+)
+
 echo 'AutoReward · проверка установщика пройдена'
