@@ -340,7 +340,7 @@ apt_task() {
     "$@" </dev/null
 }
 apt_task 'Обновление списка пакетов' update || fail 'Не удалось обновить список пакетов Ubuntu.'
-apt_task 'Установка системных зависимостей' install -y util-linux ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
+apt_task 'Установка системных зависимостей' install -y util-linux ca-certificates curl xz-utils tzdata xvfb xauth x11-utils x11vnc novnc websockify ||
   fail 'Не удалось установить системные пакеты. Подробности выше.'
 done_message 'Системные пакеты готовы.'
 
@@ -409,7 +409,13 @@ task 'Проверка запуска Chromium от имени службы' run
   const { chromium } = require(process.argv[1])
   // --no-shell installs full Chromium, not the optional headless-shell binary.
   chromium.launch({ headless: true, executablePath: chromium.executablePath(), timeout: 20000 })
-    .then(browser => browser.close())
+    .then(async browser => {
+      try {
+        const page = await browser.newPage();
+        await page.goto("data:text/html,<title>AutoReward</title>");
+        if (await page.title() !== "AutoReward") throw Error("Chromium page check failed");
+      } finally { await browser.close(); }
+    })
     .catch(error => { console.error(error.message); process.exitCode = 1 })
 ' "$release/node_modules/playwright" || fail 'Chromium не запускается от имени службы. Проверьте библиотеки, права и разрешение на запуск файлов в каталоге службы.'
 done_message 'Приложение и Chromium готовы.'
