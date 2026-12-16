@@ -246,6 +246,7 @@ systemctl daemon-reload && systemctl restart rust404promo
 | Симптом | Что проверить |
 | --- | --- |
 | Установка останавливается с `ENOSPC` | Проверьте `df -h / /tmp`. Для скачивания и распаковки Chromium требуется свободное место. |
+| Установка останавливается с `Executable doesn't exist at ...headless_shell` | Обновите код и повторите установку: `cd /root/AutoReward && git pull --ff-only && bash install.sh`. Установщик использует полный Chromium; отдельный headless-shell не нужен. Не удаляйте общий каталог `/opt/reward-chromium`, он используется обоими проектами. |
 | Страница удалённого доступа не открывается | Дождитесь строки «Подключение готово» и оставьте SSH открытым. Если локальный порт `16080` занят, закройте предыдущий туннель. |
 | TigerVNC показывает `10061` | [Запустите SSH-туннель для TigerVNC](#вход-через-steam). Проверьте адрес `127.0.0.1::15900` и строку «Подключение готово». |
 | `x11vnc` сообщает об ошибке Xauthority или не открывает `:99` | Включите графический режим и перезапустите службу: `sudo touch /var/lib/rust404promo/login.enabled && sudo rm -f /var/lib/rust404promo/eco.enabled && sudo systemctl restart rust404promo`. Затем повторите SSH-команду. Если ошибка останется, проверьте `pgrep -af 'Xvfb :99'` и `journalctl -u rust404promo -n 40 --no-pager`. |
