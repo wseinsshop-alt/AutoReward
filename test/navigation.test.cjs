@@ -94,3 +94,21 @@ test('eco closes the browser when the window ends during startup', async () => {
   await runBrowser({currentWindow: () => null}, '', true, chromium);
   assert.equal(closed, 1);
 });
+
+test('manual browser opens the page without running scheduled click logic', async () => {
+  const { EventEmitter } = require('node:events');
+  const { runManualBrowser } = require('../index.cjs');
+  const browser = new EventEmitter();
+  let closed = false, navigated = false;
+  const page = { goto: async (target) => {
+    assert.equal(target, 'https://store.404rust.ru/promo');
+    navigated = true;
+    setImmediate(() => browser.emit('close'));
+    return { ok: () => true };
+  } };
+  browser.pages = () => [page];
+  browser.close = async () => { closed = true; };
+  await runManualBrowser({ launchPersistentContext: async () => browser });
+  assert.equal(navigated, true);
+  assert.equal(closed, true);
+});
