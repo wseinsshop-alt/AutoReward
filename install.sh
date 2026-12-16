@@ -329,11 +329,48 @@ flock -w 900 7 || fail 'Не удалось дождаться общего ус
 # Keep package prompts from interrupting an SSH install or restarting sshd.
 stage 1
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+# Run APT-backed commands with bounded retries on package-manager lock contention.
+# Do not remove locks, stop unattended-upgrades, or retry unrelated failures.
+apt_retry() {
+  local attempt rc log
+  log=$(mktemp) || return 1
+  for ((attempt=1; attempt<=6; attempt++)); do
+    if LC_ALL=C "$@" 2>&1 | tee "$log"; then
+      rm -f -- "$log"
+      return 0
+    else
+      rc=$?
+    fi
+    if (( attempt == 6 )) || ! grep -Eiq 'Could not get lock|Unable to acquire .*lock|Unable to lock (directory|the administration directory)|is another process using it' "$log"; then
+      rm -f -- "$log"
+      return "$rc"
+    fi
+    printf '    › APT занят другим процессом. Повтор %s/6 через 15 с.\n' "$((attempt+1))"
+    sleep 15
+  done
+}
+
+# Playwright runs apt-get itself; pass the same lock/retry options to its children.
+chromium_dependencies() (
+  local config
+  config=$(mktemp) || return 1
+  trap 'rm -f -- "$config"' EXIT
+  cat > "$config" <<'APT'
+DPkg::Lock::Timeout "120";
+Acquire::Retries "2";
+Acquire::http::Timeout "30";
+Acquire::https::Timeout "30";
+DPkg::Options { "--force-confold"; };
+APT
+  export APT_CONFIG="$config" DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+  apt_retry "$@"
+)
+
 apt_task() {
   local label=$1
   shift
-  INSTALL_VERBOSE=1 task "$label" apt-get \
-    -o DPkg::Lock::Timeout=90 \
+  INSTALL_VERBOSE=1 task "$label" apt_retry apt-get \
+    -o DPkg::Lock::Timeout=120 \
     -o Acquire::Retries=2 \
     -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
     -o Dpkg::Options::=--force-confold \
@@ -395,7 +432,7 @@ done
   cd -- "$release" && task 'Зависимости приложения' npm ci --cache "$downloads/npm-cache" --ignore-scripts --no-audit --no-fund
 ) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
-task 'Системные библиотеки Chromium' "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
+INSTALL_VERBOSE=1 task 'Системные библиотеки Chromium' chromium_dependencies "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
 # Shared, read-only browser build. Never share cookies or profile directories.
 pw_version=$("$node" -p "require('$release/node_modules/playwright/package.json').version")
 browser_dir="/opt/reward-chromium/$pw_version"
