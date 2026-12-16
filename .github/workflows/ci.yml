@@ -27,6 +27,10 @@ jobs:
           node -e 'const { chromium } = require("playwright"); chromium.launch({ headless: true, executablePath: chromium.executablePath(), timeout: 20000 }).then(browser => browser.close()).catch(error => { console.error(error); process.exit(1) })'
       - run: npm test
       - run: bash test/installer.sh
+      - name: Install X11 and VNC test dependencies
+        run: sudo apt-get install -y xvfb xauth x11-utils x11vnc
+      - name: Exercise actual graphical session and loopback VNC
+        run: bash test/vnc-smoke.sh
       - name: Check shell syntax
         run: |
           for file in install.sh update.sh start.sh vnc-login.sh; do
