@@ -107,7 +107,7 @@ runuser -u "$service" -- x11vnc -storepasswd "$password_file" || fail 'Врем�
 section '2/3 · Запуск подключения'
 printf '  %s\n' 'Дождитесь сообщения «Подключение готово».'
 manual_started=true
-printf '%s\n' "$" > /run/rust404promo-manual
+printf '%s\n' "$BASHPID" > /run/rust404promo-manual
 chmod 0644 /run/rust404promo-manual
 systemctl restart "$service.service" || fail 'Не удалось запустить ручной браузер. Проверьте journalctl -u rust404promo.'
 display_ready=false
@@ -118,7 +118,10 @@ for ((i=0; i<30; i++)); do
   fi
   sleep 1
 done
-[[ $display_ready == true ]] || fail 'Xvfb не подготовил экран. Проверьте журнал rust404promo.'
+if [[ $display_ready != true ]]; then
+  journalctl -u "$service.service" -n 25 --no-pager >&2 || true
+  fail 'Xvfb не подготовил экран. Последние записи службы приведены выше.'
+fi
 install -m 0600 -o "$service" -g "$service_group" -- "$auth_file" "$session_auth_file" ||
   fail 'Не удалось подготовить файл авторизации X11.'
 runuser -u "$service" -- env DISPLAY=:99 XAUTHORITY="$session_auth_file" \
