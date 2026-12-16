@@ -51,29 +51,18 @@ fi
 service_group="$(id -gn "$service" 2>/dev/null)" ||
   fail "Системный пользователь $service не найден. Повторно запустите install.sh."
 
-# Match the paired-service condition in start.sh. A stale Xauthority file
-# must not make an eco/headless session look like a live Xvfb session.
-if [[ -f $data_dir/eco.enabled ||
-      ( -f /opt/h1reward/current/slot.cjs &&
-        -f $data_dir/browser-profile/Default/Preferences &&
-        ! -f $data_dir/login.enabled ) ]]; then
-  fail 'Для входа нужен графический режим. Включите его и повторите вход.' \
-    "sudo touch $data_dir/login.enabled && sudo rm -f $data_dir/eco.enabled && sudo systemctl restart $service"
-fi
-
-systemctl is-active --quiet "$service.service" ||
-  fail 'Служба AutoReward не запущена.' "sudo systemctl restart $service && journalctl -u $service -n 30 --no-pager"
-[[ -s $auth_file ]] ||
-  fail 'Файл Xauthority отсутствует или пуст. Перезапустите службу и проверьте журнал.' \
-    "sudo systemctl restart $service && journalctl -u $service -n 30 --no-pager"
-pgrep -u "$service" -f 'Xvfb :99' >/dev/null 2>&1 ||
-  fail 'Виртуальный экран Xvfb :99 не запущен. Проверьте режим службы и её журнал.' \
-    "sudo systemctl restart $service && journalctl -u $service -n 30 --no-pager"
-
+command -v xwininfo >/dev/null || fail 'Обновите установку: необходим пакет x11-utils.'
 umask 077
 exec 9>/run/rust404promo-login.lock
 flock -n 9 || fail 'Сеанс входа уже запущен. Закройте предыдущий сеанс в SSH через Ctrl+C.'
+exec 10>/run/h1reward-login.lock
+flock -n 10 || fail 'Закройте ручной сеанс H1Reward перед входом в AutoReward.'
+exec 7>/run/reward-install.lock
+flock -sn 7 || fail 'Дождитесь завершения установки или обновления.'
+systemctl is-active --quiet "$service.service" ||
+  fail 'Служба AutoReward не запущена.' "sudo systemctl restart $service && journalctl -u $service -n 30 --no-pager"
 
+manual_started=false
 session_dir="$(mktemp -d)"
 vnc_pid=''
 web_pid=''
@@ -92,9 +81,9 @@ cleanup() {
     fi
   done
   rm -rf -- "$session_dir"
-  if [[ -n $vnc_pid && -f /opt/h1reward/current/slot.cjs &&
-        ! -f $data_dir/login.enabled && ! -e /run/systemd/system/$service.service.d/90-test.conf ]]; then
-    systemctl try-restart "$service.service" || true
+  if [[ $manual_started == true ]]; then
+    rm -f /run/rust404promo-manual
+    systemctl restart "$service.service" || printf '%s\n' 'Проверьте журнал rust404promo.' >&2
   fi
 }
 trap cleanup EXIT
@@ -109,13 +98,6 @@ session_auth_file="$session_dir/auth/Xauthority"
 vnc_log="$session_dir/x11vnc.log"
 web_log="$session_dir/websockify.log"
 
-# Copy the live X cookie into a private file owned by the service account.
-# This also handles old installations where Xauthority is still root-owned.
-install -m 0600 -o "$service" -g "$service_group" -- "$auth_file" "$session_auth_file" ||
-  fail 'Не удалось подготовить файл авторизации X11.'
-runuser -u "$service" -- test -r "$session_auth_file" ||
-  fail 'Пользователь службы не может прочитать временный файл Xauthority.'
-
 section '1/3 · Временный пароль'
 printf '  %s\n' 'Придумайте пароль из 8 латинских букв и цифр.' \
   'Введите его дважды. На вопрос Write password нажмите Enter.'
@@ -124,24 +106,39 @@ runuser -u "$service" -- x11vnc -storepasswd "$password_file" || fail 'Врем�
 
 section '2/3 · Запуск подключения'
 printf '  %s\n' 'Дождитесь сообщения «Подключение готово».'
+manual_started=true
+printf '%s\n' "$" > /run/rust404promo-manual
+chmod 0644 /run/rust404promo-manual
+systemctl restart "$service.service" || fail 'Не удалось запустить ручной браузер. Проверьте journalctl -u rust404promo.'
+display_ready=false
+for ((i=0; i<30; i++)); do
+  if [[ -s $auth_file ]] && timeout 2 runuser -u "$service" -- env DISPLAY=:99 XAUTHORITY="$auth_file" xwininfo -root >/dev/null 2>&1; then
+    display_ready=true
+    break
+  fi
+  sleep 1
+done
+[[ $display_ready == true ]] || fail 'Xvfb не подготовил экран. Проверьте журнал rust404promo.'
+install -m 0600 -o "$service" -g "$service_group" -- "$auth_file" "$session_auth_file" ||
+  fail 'Не удалось подготовить файл авторизации X11.'
 runuser -u "$service" -- env DISPLAY=:99 XAUTHORITY="$session_auth_file" \
   x11vnc -norc -display :99 -auth "$session_auth_file" \
   -localhost -listen 127.0.0.1 -no6 -rfbport "$vnc_port" -rfbauth "$password_file" \
-  -forever -noshm >"$vnc_log" 2>&1 9>&- &
+  -forever -noshm >"$vnc_log" 2>&1 9>&- 10>&- 7>&- &
 vnc_pid=$!
 pids=("$vnc_pid")
 logs=("$vnc_log")
 
 if [[ $tiger == false ]]; then
   runuser -u "$service" -- websockify --web="$web_root" \
-    "127.0.0.1:$web_port" "127.0.0.1:$vnc_port" >"$web_log" 2>&1 9>&- &
+    "127.0.0.1:$web_port" "127.0.0.1:$vnc_port" >"$web_log" 2>&1 9>&- 10>&- 7>&- &
   web_pid=$!
   pids+=("$web_pid")
   logs+=("$web_log")
 fi
 
 ready=false
-for ((i = 0; i < 50; i++)); do
+for ((i = 0; i < 150; i++)); do
   for pid in "${pids[@]}"; do
     kill -0 "$pid" 2>/dev/null || break 2
   done
