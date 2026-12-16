@@ -325,8 +325,18 @@ esac
 # Keep package prompts from interrupting an SSH install or restarting sshd.
 stage 1
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-task 'Обновление списка пакетов' apt-get update || fail 'Не удалось обновить список пакетов Ubuntu.'
-task 'Установка системных зависимостей' apt-get install -y ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
+apt_task() {
+  local label=$1
+  shift
+  INSTALL_VERBOSE=1 task "$label" apt-get \
+    -o DPkg::Lock::Timeout=90 \
+    -o Acquire::Retries=2 \
+    -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+    -o Dpkg::Options::=--force-confold \
+    "$@" </dev/null
+}
+apt_task 'Обновление списка пакетов' update || fail 'Не удалось обновить список пакетов Ubuntu.'
+apt_task 'Установка системных зависимостей' install -y util-linux ca-certificates curl xz-utils tzdata xvfb xauth x11vnc novnc websockify ||
   fail 'Не удалось установить системные пакеты. Подробности выше.'
 done_message 'Системные пакеты готовы.'
 
@@ -391,10 +401,12 @@ install -d -m 0755 /opt/reward-chromium "$browser_dir"
   flock -x 8
   task 'Проверка и загрузка Chromium' env PLAYWRIGHT_BROWSERS_PATH="$browser_dir" PLAYWRIGHT_SKIP_BROWSER_GC=1 "$node" "$playwright_cli" install --no-shell chromium
 ) 8>/opt/reward-chromium/install.lock || fail 'Не удалось установить Chromium.'
-task 'Проверка Chromium от имени службы' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$browser_dir" "$node" -e '
+task 'Проверка запуска Chromium от имени службы' runuser -u "$service" -- env HOME="$data_dir" PLAYWRIGHT_BROWSERS_PATH="$browser_dir" "$node" -e '
   const { chromium } = require(process.argv[1])
-  require("node:child_process").execFileSync(chromium.executablePath(), ["--version"], { timeout: 15000 })
-' "$release/node_modules/playwright" || fail 'Chromium не запустился. Проверьте библиотеки, права и разрешение на запуск файлов в каталоге службы.'
+  chromium.launch({ headless: true, timeout: 20000 })
+    .then(browser => browser.close())
+    .catch(error => { console.error(error.message); process.exitCode = 1 })
+' "$release/node_modules/playwright" || fail 'Chromium не запускается от имени службы. Проверьте библиотеки, права и разрешение на запуск файлов в каталоге службы.'
 done_message 'Приложение и Chromium готовы.'
 
 cat > "$downloads/new.service" <<UNIT
