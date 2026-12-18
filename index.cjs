@@ -7,6 +7,7 @@ const { createSchedule } = require('./schedule.cjs');
 
 const runFile = promisify(execFile);
 const promoUrl = new URL('https://store.404rust.ru/promo');
+const verificationPending = 'магазин ждёт проверки в Chromium. Если экран не исчезает, открой браузер на VPS.';
 const attemptFile = 'last-attempt.txt';
 
 async function loadLastAttempt(schedule, file = attemptFile) {
@@ -85,6 +86,18 @@ function isPromoPage(page) {
   return url.origin === promoUrl.origin && url.pathname.replace(/\/$/, '') === promoUrl.pathname;
 }
 
+// A successful navigation can still be showing the site's loading screen.
+async function waitForPromo(page, button, activated, timeout = 15000) {
+  const ready = button.or(activated).first();
+  try {
+    await ready.waitFor({ state: 'visible', timeout });
+    return isPromoPage(page);
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    return false;
+  }
+}
+
 async function openPromoPage(page, refresh = false) {
   try {
     const options = { waitUntil: 'domcontentloaded', timeout: 45_000 };
@@ -125,11 +138,11 @@ async function refreshPromoPage(page, inspectPage, { windowDate, lastAttempt, re
 function createPageCheck(page, alreadyActivated) {
   const signIn = page.getByText(/^(?:войти\s+(?:через|в)\s+steam|вход через steam)$/i)
     .filter({ visible: true }).first();
-  const verification = page.getByText(/проверяем[,]?\s*что вы человек/i)
+  const verification = page.getByText(/проверяем[,]?\s*что вы человек|устанавливаем защищённое соединение/i)
     .filter({ visible: true }).first();
 
   return async ({ beforeClick = false } = {}) => {
-    if (await verification.isVisible()) return 'магазин ждёт ручной проверки в Chromium.';
+    if (await verification.isVisible()) return verificationPending;
     if (!isPromoPage(page)) return 'открой страницу промокода в Chromium.';
     if (await signIn.isVisible()) return 'магазин просит войти через Steam.';
     // A previous day's status must not block the first refresh of a new window.
@@ -205,8 +218,9 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
     if (!eco && process.env.NOTIFY_SOCKET) {
       await runFile('/usr/bin/systemd-notify', ['--ready']);
     }
+    const openingWindow = schedule.currentWindow();
     const loaded = await openPromoPage(page);
-    let refreshedWindow = loaded && isPromoPage(page) ? schedule.currentWindow() : null;
+    let refreshedWindow = loaded && isPromoPage(page) ? openingWindow : null;
     let needsRecovery = !loaded;
     if (!eco) console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
     console.log(schedule.testMode
@@ -219,7 +233,7 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
       .filter({ visible: true }).first();
     const readAlreadyActivated = async () => {
       if (!isPromoPage(page)) return false;
-      await alreadyActivated.waitFor({ state: 'visible', timeout: 5000 });
+      await alreadyActivated.waitFor({ state: 'visible', timeout: 15000 });
       return isPromoPage(page);
     };
     const inspectPage = createPageCheck(page, alreadyActivated);
@@ -255,8 +269,17 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
         windowDate, lastAttempt, refreshedWindow, needsRecovery,
       });
       ({ refreshedWindow, needsRecovery } = check);
+      // Give the storefront time to render. Never interact with a sign-in or challenge.
+      if (!check.pageProblem && lastAttempt !== windowDate) {
+        const ready = await waitForPromo(page, button, alreadyActivated);
+        if (!ready) refreshedWindow = null;
+      }
       const problem = check.pageProblem || await inspectPage({ beforeClick: true });
       if (problem) {
+        // The guard can finish by itself. Recheck locally without forcing a reload.
+        if (problem === verificationPending) {
+          nextCheck = Math.min(nextCheck, performance.now() + 15000);
+        }
         console.log('Проверка: ' + problem);
         await delay(5000);
         continue;
@@ -265,8 +288,9 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
       const buttonCount = isPromoPage(page) ? await button.count() : 0;
       const isVisible = buttonCount === 1;
       const canClick = isVisible &&
-        await button.click({ trial: true, timeout: 1000 }).then(() => true, () => false);
+        await button.click({ trial: true, timeout: 5000 }).then(() => true, () => false);
 
+      if (!canClick && lastAttempt !== windowDate) refreshedWindow = null;
       if (schedule.testMode || !canClick) {
         const status = canClick ? 'кнопка доступна.'
           : buttonCount > 1 ? 'найдено несколько видимых кнопок.'
@@ -296,4 +320,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { waitForPromo, browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
