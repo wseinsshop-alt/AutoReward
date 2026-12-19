@@ -7,7 +7,7 @@ const state = {
 };
 
 test('a failed navigation is retried in the same window and a successful load is reused', async (t) => {
-  const promoUrl = 'https://store.404rust.ru/promo';
+  const promoUrl = 'https://404rust.ru/store/?view=promo&project=vanilla2x';
   let url = 'chrome-error://chromewebdata/';
   let requests = 0;
   const page = {
@@ -45,7 +45,7 @@ test('a redirect to sign-in does not consume the successful refresh', async () =
   let problem = null;
   let loads = 0;
   const page = {
-    url: () => 'https://store.404rust.ru/promo',
+    url: () => 'https://404rust.ru/store/?view=promo&project=vanilla2x',
     reload: async () => {
       if (++loads === 1) problem = 'Войдите через Steam';
       return { ok: () => true };
@@ -65,10 +65,10 @@ test('a redirect to sign-in does not consume the successful refresh', async () =
 test('the already activated status blocks another click even when the button is visible', async () => {
   const { createPageCheck } = require('../index.cjs');
   const hidden = { isVisible: async () => false, first() { return this; }, filter() { return this; } };
-  const page = { url: () => 'https://store.404rust.ru/promo', getByText: () => hidden };
+  const page = { url: () => 'https://404rust.ru/store/?view=promo&project=vanilla2x', getByText: () => hidden };
   let activated = true;
   const inspect = createPageCheck(page, { isVisible: async () => activated });
-  assert.match(await inspect({ beforeClick: true }), /уже активирован/);
+  assert.match(await inspect({ beforeClick: true }), /уже получен/);
   assert.equal(await inspect(), null);
   page.reload = async () => {
     activated = false;
@@ -84,7 +84,7 @@ test('eco closes the browser when the window ends during startup', async () => {
   const locator = { filter() { return this; }, first() { return this; } };
   const page = {
     goto: async () => ({ ok: () => true }),
-    url: () => 'https://store.404rust.ru/promo',
+    url: () => 'https://404rust.ru/store/?view=promo&project=vanilla2x',
     getByRole: () => locator, getByText: () => locator, isClosed: () => false,
   };
   let closed = 0;
@@ -101,7 +101,7 @@ test('manual browser opens the page without running scheduled click logic', asyn
   const browser = new EventEmitter();
   let closed = false, navigated = false;
   const page = { goto: async (target) => {
-    assert.equal(target, 'https://store.404rust.ru/promo');
+    assert.equal(target, 'https://404rust.ru/store/?view=promo&project=vanilla2x');
     navigated = true;
     browser.emit('close');
     return { ok: () => true };

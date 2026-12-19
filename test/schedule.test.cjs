@@ -2,12 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSchedule } = require('../schedule.cjs');
 
-test('the default window uses Moscow time and ends before 03:10', () => {
+test('the default window uses Moscow time and ends before 05:10', () => {
   const schedule = createSchedule({});
-  assert.equal(schedule.currentWindow(new Date('2026-12-01T00:00:59Z')), null);
-  assert.equal(schedule.currentWindow(new Date('2026-12-01T00:01:00Z')), '2026-12-01');
-  assert.equal(schedule.currentWindow(new Date('2026-12-01T00:09:59Z')), '2026-12-01');
-  assert.equal(schedule.currentWindow(new Date('2026-12-01T00:10:00Z')), null);
+  assert.equal(schedule.time, '05:00');
+  const slots = Array.from({ length: 12 }, (_, i) =>
+    schedule.checkSlot(new Date(Date.UTC(2026, 11, 1, 2, i, 38))));
+  assert.deepEqual(slots, [0, null, 2, null, 4, null, 6, null, 8, null, null, null]);
+  assert.equal(schedule.currentWindow(new Date('2026-12-01T01:59:59Z')), null);
+  assert.equal(schedule.currentWindow(new Date('2026-12-01T02:00:00Z')), '2026-12-01');
+  assert.equal(schedule.currentWindow(new Date('2026-12-01T02:09:59Z')), '2026-12-01');
+  assert.equal(schedule.currentWindow(new Date('2026-12-01T02:10:00Z')), null);
 });
 
 test('a window spanning midnight is recorded under its start date', () => {

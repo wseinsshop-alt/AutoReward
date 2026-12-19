@@ -164,7 +164,7 @@ prompt() {
 
 schedule_summary() {
   local i minute_of_day columns=2
-  printf '\n  %s%s%s  ·  %s\n  Окно %s мин.  ·  шаг %s мин.\n' "$second" "$time" "$reset" "$zone" "$window" "$interval"
+  printf '\n  %s%s%s  ·  %s\n  Окно %s мин. · шаг %s мин.\n' "$second" "$time" "$reset" "$zone" "$window" "$interval"
   printf '  '
   for ((i=0; i<10#$window; i+=10#$interval)); do
     if (( i >= 5 * 10#$interval )); then printf '  …'; break; fi
@@ -189,7 +189,7 @@ case "${1:-}" in
     [[ $# == 1 ]] || fail 'Используйте --preview отдельно.'
     banner 'ПРЕДПРОСМОТР'
     printf '  Без изменений на сервере.\n'
-    time=03:01 zone=Europe/Moscow window=9 interval=2
+    time=05:00 zone=Europe/Moscow window=10 interval=2
     schedule_summary
     preview_plan
     next_steps
@@ -241,9 +241,9 @@ saved_setting() {
   printf '%s' "${value:-$2}"
 }
 
-saved_hour="$(saved_setting PROMO_HOUR 03)"
-saved_minute="$(saved_setting PROMO_MINUTE 01)"
-default_time=03:01
+saved_hour="$(saved_setting PROMO_HOUR 05)"
+saved_minute="$(saved_setting PROMO_MINUTE 00)"
+default_time=05:00
 if [[ $saved_hour =~ ^([01][0-9]|2[0-3])$ && $saved_minute =~ ^[0-5][0-9]$ ]]; then
   default_time="$saved_hour:$saved_minute"
 fi
@@ -261,8 +261,8 @@ valid_minutes() {
 
 default_zone="$(saved_setting PROMO_TIME_ZONE Europe/Moscow)"
 valid_zone "$default_zone" || default_zone=Europe/Moscow
-default_window="$(saved_setting PROMO_WINDOW_MINUTES 9)"
-valid_minutes "$default_window" || default_window=9
+default_window="$(saved_setting PROMO_WINDOW_MINUTES 10)"
+valid_minutes "$default_window" || default_window=10
 default_interval="$(saved_setting PROMO_INTERVAL_MINUTES 2)"
 valid_minutes "$default_interval" || default_interval=2
 

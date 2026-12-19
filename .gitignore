@@ -6,3 +6,15 @@ last-attempt.txt.corrupt-*
 Xauthority
 .env
 *.log
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
+*.session
+cookies*.json
+storageState*.json
+playwright/.auth/
+ssh-session/
+eco.enabled
+login.enabled

@@ -11,9 +11,9 @@ function boundedNumber(label, raw, min, max) {
 function createSchedule(env = process.env) {
   const testMode = env.PROMO_TEST_MODE === '1';
   const timeZone = env.PROMO_TIME_ZONE ?? 'Europe/Moscow';
-  const hour = boundedNumber('PROMO_HOUR', env.PROMO_HOUR ?? '03', 0, 23);
-  const minute = boundedNumber('PROMO_MINUTE', env.PROMO_MINUTE ?? '01', 0, 59);
-  const duration = boundedNumber('PROMO_WINDOW_MINUTES', env.PROMO_WINDOW_MINUTES ?? '9', 1, 120);
+  const hour = boundedNumber('PROMO_HOUR', env.PROMO_HOUR ?? '05', 0, 23);
+  const minute = boundedNumber('PROMO_MINUTE', env.PROMO_MINUTE ?? '00', 0, 59);
+  const duration = boundedNumber('PROMO_WINDOW_MINUTES', env.PROMO_WINDOW_MINUTES ?? '10', 1, 120);
   const interval = testMode ? 2 : boundedNumber('PROMO_INTERVAL_MINUTES', env.PROMO_INTERVAL_MINUTES ?? '2', 1, 120);
   const start = hour * 60 + minute;
   const end = start + duration;
@@ -28,16 +28,26 @@ function createSchedule(env = process.env) {
     minute: '2-digit',
   });
 
+  function localTime(date) {
+    return Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, value]));
+  }
+
   return {
     testMode,
     time,
     timeZone,
     duration,
     interval,
+    // Align checks to the configured start, even after a slow load or restart.
+    checkSlot(date = new Date()) {
+      const now = localTime(date);
+      const minutes = Number(now.hour) * 60 + Number(now.minute);
+      const elapsed = (minutes - start + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+      return testMode ? Math.floor(date.getTime() / (interval * 60_000))
+        : elapsed < duration && elapsed % interval === 0 ? elapsed : null;
+    },
     currentWindow(date = new Date()) {
-      const now = Object.fromEntries(
-        formatter.formatToParts(date).map(({ type, value }) => [type, value]),
-      );
+      const now = localTime(date);
       const nowMinute = Number(now.hour) * 60 + Number(now.minute);
       if (end > MINUTES_PER_DAY && nowMinute < end - MINUTES_PER_DAY) {
         const previousDay = Date.UTC(Number(now.year), Number(now.month) - 1, Number(now.day) - 1);

@@ -6,8 +6,8 @@ const { promisify, stripVTControlCharacters } = require('node:util');
 const { createSchedule } = require('./schedule.cjs');
 
 const runFile = promisify(execFile);
-const promoUrl = new URL('https://store.404rust.ru/promo');
-const verificationPending = 'магазин ждёт проверки в Chromium. Если экран не исчезает, открой браузер на VPS.';
+const promoUrl = new URL('https://404rust.ru/store/?view=promo&project=vanilla2x');
+const verificationPending = 'магазин ждёт проверки в Chromium. Если экран не исчезает, откройте браузер на VPS.';
 const attemptFile = 'last-attempt.txt';
 
 async function loadLastAttempt(schedule, file = attemptFile) {
@@ -49,7 +49,7 @@ function timedOutBeforeInput(error) {
 
 async function claimPromo({
   button, windowDate, lastAttempt, stillEligible,
-  readAlreadyActivated = async () => false, recordAttempt = saveLastAttempt,
+  readResult = async () => 'unknown', recordAttempt = saveLastAttempt,
 }) {
   // Record before clicking so a restart after input cannot repeat the attempt.
   await recordAttempt(windowDate);
@@ -69,21 +69,99 @@ async function claimPromo({
       console.log(windowDate + ': кнопка стала недоступна перед нажатием. Проверка повторится в пределах окна.');
       return lastAttempt;
     }
-    console.error(windowDate + ': нажатие не подтверждено (' + error.name + '). Проверь баланс в магазине.');
+    console.error(windowDate + ': нажатие не подтверждено (' + error.name + '). Проверьте баланс в магазине.');
     return windowDate;
   }
 
   console.log(windowDate + ': кнопка нажата.');
-  const alreadyActivated = await readAlreadyActivated().catch(() => false);
-  console.log(windowDate + ': ' + (alreadyActivated
-    ? 'магазин показывает «Сегодня код уже активирован».'
-    : 'проверь начисление по балансу.'));
+  const status = await readResult().catch(() => 'unknown');
+  if (status === 'unavailable') {
+    // This specific validation message is shown before the store sends a request.
+    await recordAttempt(lastAttempt);
+    console.log(windowDate + ': WIPE пока недоступен. Повтор в пределах окна.');
+    return lastAttempt;
+  }
+  console.log(windowDate + ': ' + ({
+    success: 'магазин подтвердил активацию WIPE.',
+    used: 'бонус уже получен.',
+  }[status] ?? 'начисление не подтверждено. Проверьте историю баланса.'));
   return windowDate;
 }
 
 function isPromoPage(page) {
   const url = new URL(page.url());
-  return url.origin === promoUrl.origin && url.pathname.replace(/\/$/, '') === promoUrl.pathname;
+  return url.origin === promoUrl.origin && url.pathname.replace(/\/$/, '') === '/store'
+    && [...promoUrl.searchParams].every(([key, value]) =>
+      url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value);
+}
+
+function promoControls(page) {
+  const visible = locator => locator.filter({ visible: true });
+  const panel = page.locator('.ac-promo').filter({
+    has: page.getByRole('heading', { name: /^WIPE$/i }),
+  });
+  const form = panel.locator('form.ac-activate');
+  const field = visible(form.locator('input[name="code"]'));
+  const button = visible(form.getByRole('button', { name: /^Активировать$/i }));
+  const used = visible(panel.getByText(/^Бонус уже получен[.!]?$/i)).first();
+  const unavailable = visible(panel.getByText(/^Сейчас код недоступен[.!]?$/i)).first();
+  const loadError = visible(page.locator('.ac-view > .ac-error, .ac-view > .ac-blocked')).first();
+  const result = form.getByRole('status');
+  const success = visible(result.filter({ hasText: /^Код WIPE активирован(?:[.!]|\s|$)/i }));
+  const rejected = visible(result.filter({ hasText: /^Этот код сейчас недоступен\. Можно ввести другой\.$/i }));
+  const inspect = createPageCheck(page, used);
+
+  async function readResult() {
+    await success.or(used).or(rejected).or(form.getByRole('alert')).first()
+      .waitFor({ state: 'visible', timeout: 15000 });
+    if (!isPromoPage(page)) return 'unknown';
+    if (await success.isVisible()) return 'success';
+    if (await used.isVisible()) return 'used';
+    return await rejected.isVisible() ? 'unavailable' : 'unknown';
+  }
+
+  return { field, button, used, unavailable, rejected, loadError, inspect, readResult };
+}
+
+// Keep the attempt unrecorded until the correct form is filled and actionable.
+async function checkPromo(page, controls, { windowDate, lastAttempt, schedule, recordAttempt }) {
+  const { field, button, used, unavailable, rejected, inspect, readResult } = controls;
+  if (lastAttempt === windowDate || !isPromoPage(page)) return lastAttempt;
+  // The account view fetches the session and then the offer, each with a 16 s limit.
+  const ready = await waitForPromo(page, button, used.or(controls.loadError), 35000);
+  const problem = await inspect({ beforeClick: true });
+  if (problem) {
+    console.log('Проверка: ' + problem);
+    return lastAttempt;
+  }
+  if (!ready || await controls.loadError.isVisible()) {
+    console.log('Проверка: магазин не загрузил форму WIPE. Повтор в пределах окна.');
+    return lastAttempt;
+  }
+  if (await unavailable.isVisible() || await rejected.isVisible()) {
+    console.log('Проверка: WIPE пока недоступен.');
+    return lastAttempt;
+  }
+  if (await field.count() !== 1 || await button.count() !== 1) {
+    console.log('Проверка: не найдена однозначная форма WIPE.');
+    return lastAttempt;
+  }
+  const eligible = async () => !await inspect({ beforeClick: true })
+    && !await unavailable.isVisible() && !await rejected.isVisible()
+    && await field.inputValue({ timeout: 1500 }) === 'WIPE'
+    && await button.isEnabled({ timeout: 1500 }) && schedule.currentWindow() === windowDate;
+  try {
+    if (schedule.currentWindow() !== windowDate) return lastAttempt;
+    await field.fill('WIPE', { timeout: 5000 });
+    await button.click({ trial: true, timeout: 5000 });
+    if (!await eligible()) return lastAttempt;
+  } catch {
+    console.log('Проверка: поле или кнопка пока недоступны.');
+    return lastAttempt;
+  }
+  return claimPromo({
+    button, windowDate, lastAttempt, recordAttempt, readResult, stillEligible: eligible,
+  });
 }
 
 // A successful navigation can still be showing the site's loading screen.
@@ -108,7 +186,7 @@ async function openPromoPage(page, refresh = false) {
     const code = String(error.message || '').match(/(?:net::)?ERR_[A-Z0-9_]+/)?.[0];
     console.warn('Страница промокода не загрузилась (' + error.name + (code ? ': ' + code : '') + ').');
   }
-  console.warn('Открой Chromium на VPS через помощник для входа.');
+  console.warn('Откройте Chromium на VPS через помощник для входа.');
   return false;
 }
 
@@ -143,10 +221,10 @@ function createPageCheck(page, alreadyActivated) {
 
   return async ({ beforeClick = false } = {}) => {
     if (await verification.isVisible()) return verificationPending;
-    if (!isPromoPage(page)) return 'открой страницу промокода в Chromium.';
+    if (!isPromoPage(page)) return 'откройте страницу промокода в Chromium.';
     if (await signIn.isVisible()) return 'магазин просит войти через Steam.';
     // A previous day's status must not block the first refresh of a new window.
-    if (beforeClick && await alreadyActivated.isVisible()) return 'сегодня код уже активирован.';
+    if (beforeClick && await alreadyActivated.isVisible()) return 'бонус уже получен.';
     return null;
   };
 }
@@ -174,6 +252,8 @@ async function main() {
   if (!eco) return runBrowser(schedule, lastAttempt, false);
 
   console.log('Экономный режим. Chromium запускается только в окне проверки.');
+  console.log('WIPE: ' + schedule.time + ' (' + schedule.timeZone + '), окно ' +
+    schedule.duration + ' мин., шаг ' + schedule.interval + ' мин.');
   if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
   for (;;) {
     const current = schedule.currentWindow();
@@ -222,36 +302,26 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
     const loaded = await openPromoPage(page);
     let refreshedWindow = loaded && isPromoPage(page) ? openingWindow : null;
     let needsRecovery = !loaded;
-    if (!eco) console.log('Chromium запущен. При необходимости войди через Steam в браузере VPS.');
+    if (!eco) console.log('Chromium запущен. При необходимости войдите через Steam в браузере VPS.');
     console.log(schedule.testMode
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
       : schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
 
-    const button = page.getByRole('button', { name: /^использовать\s+промокод$/i })
-      .filter({ visible: true });
-    const alreadyActivated = page.getByText(/^сегодня\s+код\s+уже\s+активирован(?=[\s.!]|$)/i)
-      .filter({ visible: true }).first();
-    const readAlreadyActivated = async () => {
-      if (!isPromoPage(page)) return false;
-      await alreadyActivated.waitFor({ state: 'visible', timeout: 15000 });
-      return isPromoPage(page);
-    };
-    const inspectPage = createPageCheck(page, alreadyActivated);
+    if (eco && !schedule.currentWindow()) return;
+    const controls = promoControls(page);
     let lastWindow = null;
-    let nextCheck = 0;
+    let lastSlot = null;
 
     while (!page.isClosed()) {
-      const windowDate = schedule.currentWindow();
+      const now = new Date();
+      const windowDate = schedule.currentWindow(now);
       if (lastWindow && !windowDate && lastAttempt !== lastWindow) {
-        console.log(lastWindow + ': окно запуска закончилось без нажатия. Проверь, открыта ли вкладка и доступна ли кнопка.');
+        console.log(lastWindow + ': окно завершилось без отправки WIPE.');
       }
-      if (!schedule.testMode && windowDate !== lastWindow) nextCheck = 0;
+      if (windowDate !== lastWindow) lastSlot = null;
       lastWindow = windowDate;
-
-      if (!windowDate || (!schedule.testMode && windowDate === lastAttempt)) {
+      if (!windowDate || windowDate === lastAttempt) {
         if (eco) return;
-        // Only retry a failed initial navigation on a browser error/blank page.
-        // Leave sign-in and manual verification pages untouched.
         if (needsRecovery && recoverableBrowserPage(page.url())) {
           needsRecovery = !await openPromoPage(page);
         }
@@ -259,54 +329,24 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
         continue;
       }
 
-      const now = performance.now();
-      if (now < nextCheck) {
-        await delay(5000);
-        continue;
-      }
-      nextCheck = now + schedule.interval * 60_000;
-      const check = await refreshPromoPage(page, inspectPage, {
-        windowDate, lastAttempt, refreshedWindow, needsRecovery,
-      });
-      ({ refreshedWindow, needsRecovery } = check);
-      // Give the storefront time to render. Never interact with a sign-in or challenge.
-      if (!check.pageProblem && lastAttempt !== windowDate) {
-        const ready = await waitForPromo(page, button, alreadyActivated);
-        if (!ready) refreshedWindow = null;
-      }
-      const problem = check.pageProblem || await inspectPage({ beforeClick: true });
-      if (problem) {
-        // The guard can finish by itself. Recheck locally without forcing a reload.
-        if (problem === verificationPending) {
-          nextCheck = Math.min(nextCheck, performance.now() + 15000);
-        }
-        console.log('Проверка: ' + problem);
-        await delay(5000);
-        continue;
-      }
-
-      const buttonCount = isPromoPage(page) ? await button.count() : 0;
-      const isVisible = buttonCount === 1;
-      const canClick = isVisible &&
-        await button.click({ trial: true, timeout: 5000 }).then(() => true, () => false);
-
-      if (!canClick && lastAttempt !== windowDate) refreshedWindow = null;
-      if (schedule.testMode || !canClick) {
-        const status = canClick ? 'кнопка доступна.'
-          : buttonCount > 1 ? 'найдено несколько видимых кнопок.'
-          : 'кнопка пока недоступна.';
-        const attempted = lastAttempt === windowDate ? ' Попытка за ' + windowDate + ' уже записана.' : '';
-        console.log('Проверка: ' + status + attempted);
-      }
-
-      if (canClick && lastAttempt !== windowDate && schedule.currentWindow() === windowDate) {
-        lastAttempt = await claimPromo({
-          button, windowDate, lastAttempt, readAlreadyActivated,
-          stillEligible: async () => !await inspectPage({ beforeClick: true }) && schedule.currentWindow() === windowDate,
+      const slot = schedule.checkSlot(now);
+      if (slot !== null && slot !== lastSlot) {
+        lastSlot = slot;
+        const check = await refreshPromoPage(page, controls.inspect, {
+          windowDate, lastAttempt, refreshedWindow, needsRecovery,
         });
+        needsRecovery = check.needsRecovery;
+        // A previous response may have been a temporary error or a stale offer.
+        // On the next slot reload the store, leaving login and verification alone.
+        refreshedWindow = null;
+        if (check.pageProblem) {
+          console.log('Проверка: ' + check.pageProblem);
+        } else {
+          lastAttempt = await checkPromo(page, controls, { windowDate, lastAttempt, schedule });
+          if (eco && lastAttempt === windowDate) return;
+        }
       }
-
-      await delay(5000);
+      await delay(idleDelay());
     }
   } finally {
     await browser.close();
@@ -320,4 +360,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { waitForPromo, browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { promoControls, checkPromo, waitForPromo, browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };

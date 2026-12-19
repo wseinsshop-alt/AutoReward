@@ -34,7 +34,7 @@ MOCK
   [[ $(bash "$launcher" bash -c 'echo "$REWARD_ECO"') == 1 ]]
   [[ $(PROMO_TEST_MODE=1 bash "$launcher" false) == display=0 ]]
 )
-[[ $preview == *'03:01  →  03:03'* && $preview == *'16080:127.0.0.1:6080'* ]]
+[[ $preview == *'05:00  →  05:02  →  05:04  →  05:06  →  05:08'* && $preview == *'16080:127.0.0.1:6080'* ]]
 compact=$(COLUMNS=28 bash install.sh --preview)
 [[ $compact != *'█'* && $compact == *'AutoReward'* ]]
 if bash install.sh --preview --invalid >/dev/null 2>&1; then exit 1; fi
