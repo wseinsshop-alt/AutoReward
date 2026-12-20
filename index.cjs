@@ -106,6 +106,8 @@ function promoControls(page) {
   const used = visible(panel.getByText(/^Бонус уже получен[.!]?$/i)).first();
   const unavailable = visible(panel.getByText(/^Сейчас код недоступен[.!]?$/i)).first();
   const loadError = visible(page.locator('.ac-view > .ac-error, .ac-view > .ac-blocked')).first();
+  const profileError = visible(page.locator('.ac-view > .ac-blocked, .ac-view > .ac-error')
+    .filter({ hasText: /Не удалось проверить профиль для выбранного режима/i })).first();
   const result = form.getByRole('status');
   const success = visible(result.filter({ hasText: /^Код WIPE активирован(?:[.!]|\s|$)/i }));
   const rejected = visible(result.filter({ hasText: /^Этот код сейчас недоступен\. Можно ввести другой\.$/i }));
@@ -120,23 +122,32 @@ function promoControls(page) {
     return await rejected.isVisible() ? 'unavailable' : 'unknown';
   }
 
-  return { field, button, used, unavailable, rejected, loadError, inspect, readResult };
+  return { field, button, used, unavailable, rejected, loadError, profileError, inspect, readResult };
 }
 
 // Keep the attempt unrecorded until the correct form is filled and actionable.
 async function checkPromo(page, controls, { windowDate, lastAttempt, schedule, recordAttempt }) {
   const { field, button, used, unavailable, rejected, inspect, readResult } = controls;
   if (lastAttempt === windowDate || !isPromoPage(page)) return lastAttempt;
-  // The account view fetches the session and then the offer, each with a 16 s limit.
-  const ready = await waitForPromo(page, button, used.or(controls.loadError), 35000);
-  const problem = await inspect({ beforeClick: true });
-  if (problem) {
-    console.log('Проверка: ' + problem);
-    return lastAttempt;
-  }
-  if (!ready || await controls.loadError.isVisible()) {
-    console.log('Проверка: магазин не загрузил форму WIPE. Повтор в пределах окна.');
-    return lastAttempt;
+  // Only retry a failed profile lookup, before filling or submitting anything.
+  for (let retry = 0; ; retry++) {
+    const ready = await waitForPromo(page, button, used.or(controls.loadError), 35000);
+    const problem = await inspect({ beforeClick: true });
+    if (problem) {
+      console.log('Проверка: ' + problem);
+      return lastAttempt;
+    }
+    if (await controls.profileError.isVisible()) {
+      console.log('Проверка: не удалось проверить профиль. Проверьте доступ к store.404rust.ru с VPS.');
+      if (retry || schedule.currentWindow() !== windowDate || !isPromoPage(page)) return lastAttempt;
+      if (!await openPromoPage(page, true) || !isPromoPage(page)) return lastAttempt;
+      continue;
+    }
+    if (!ready || await controls.loadError.isVisible()) {
+      console.log('Проверка: магазин не загрузил форму WIPE. Повтор в пределах окна.');
+      return lastAttempt;
+    }
+    break;
   }
   if (await unavailable.isVisible() || await rejected.isVisible()) {
     console.log('Проверка: WIPE пока недоступен.');

@@ -17,7 +17,7 @@ test('WIPE storefront in Chromium', async t => {
   const browser = await chromium.launch({ executablePath: chromium.executablePath() });
   t.after(() => browser.close());
   const page = await browser.newPage();
-  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main></main>' }));
   await page.goto(url);
   const controls = promoControls(page);
   const { button, used, inspect } = controls;
@@ -39,6 +39,36 @@ test('WIPE storefront in Chromium', async t => {
     await page.setContent('<div class="ac-view"><div class="ac-error">Не удалось получить ответ от магазина.</div></div>');
     assert.equal(await run(), '');
     assert.deepEqual(writes, []);
+  });
+
+  const blocked = '<div class="ac-view"><div class="ac-blocked">Не удалось проверить профиль для выбранного режима. Обновить</div></div>';
+  await t.test('persistent profile failure reloads only once and keeps the attempt free', async () => {
+    let count = 0;
+    const respond = route => {
+      count++;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: blocked });
+    };
+    await page.route(url, respond);
+    await page.setContent(blocked);
+    assert.equal(await run({schedule: {currentWindow: () => null}}), '');
+    await page.setContent(blocked + '<button>Войти через Steam</button>');
+    assert.equal(await run(), '');
+    assert.equal(count, 0);
+    await page.setContent(blocked);
+    assert.equal(await run(), '');
+    assert.equal(count, 1);
+    assert.deepEqual(writes, []);
+    await page.unroute(url, respond);
+  });
+
+  await t.test('a recovered profile allows one submission', async () => {
+    await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: form + '<script>window.reply="Код WIPE активирован."</script>' }), { times: 1 });
+    await page.setContent(blocked);
+    assert.equal(await run(), today);
+    assert.equal(await page.title(), 'WIPE');
+    assert.deepEqual(writes.splice(0), [today]);
+    await page.goto(url);
   });
 
   await t.test('already claimed, not available, sign-in or duplicate forms never submit', async () => {
