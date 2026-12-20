@@ -256,10 +256,15 @@ async function main() {
     schedule.duration + ' мин., шаг ' + schedule.interval + ' мин.');
   if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
   for (;;) {
-    const current = schedule.currentWindow();
+    const requestedAt = new Date();
+    const current = schedule.currentWindow(requestedAt);
     if (current && current !== lastAttempt) {
       await require('./slot.cjs')(async () => {
-        if (schedule.currentWindow() === current) await runBrowser(schedule, lastAttempt, true);
+        if (schedule.currentWindow() === current) {
+          await runBrowser(schedule, lastAttempt, true, undefined, requestedAt);
+        } else {
+          console.log(current + ': окно завершилось во время ожидания свободного Chromium.');
+        }
       });
       // The persisted marker stays authoritative even after an uncertain click.
       lastAttempt = await loadLastAttempt(schedule);
@@ -290,7 +295,8 @@ async function runManualBrowser(chromium = require('playwright').chromium) {
   }
 }
 
-async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwright').chromium) {
+async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwright').chromium,
+  requestedAt = new Date()) {
   const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(eco));
 
   try {
@@ -307,10 +313,17 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
       ? 'Тестовый режим. Проверка каждые 2 минуты.'
       : schedule.time + ' (' + schedule.timeZone + '), окно ' + schedule.duration + ' мин.');
 
-    if (eco && !schedule.currentWindow()) return;
+    if (eco && !schedule.currentWindow()) {
+      console.log('Окно завершилось во время запуска Chromium или загрузки магазина.');
+      return;
+    }
     const controls = promoControls(page);
     let lastWindow = null;
     let lastSlot = null;
+    // The shared browser lock, cold start and navigation can cross a minute.
+    // Carry only a real pending slot into the first iteration, never across windows.
+    const requestedWindow = schedule.currentWindow(requestedAt);
+    let pendingSlot = requestedWindow ? schedule.checkSlot(requestedAt) : null;
 
     while (!page.isClosed()) {
       const now = new Date();
@@ -318,6 +331,10 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
       if (lastWindow && !windowDate && lastAttempt !== lastWindow) {
         console.log(lastWindow + ': окно завершилось без отправки WIPE.');
       }
+      const scheduled = windowDate ? schedule.checkSlot(now) : null;
+      const slot = scheduled ?? (windowDate === requestedWindow ? pendingSlot : null);
+      pendingSlot = null;
+      if (slot === null) refreshedWindow = null;
       if (windowDate !== lastWindow) lastSlot = null;
       lastWindow = windowDate;
       if (!windowDate || windowDate === lastAttempt) {
@@ -329,8 +346,10 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
         continue;
       }
 
-      const slot = schedule.checkSlot(now);
       if (slot !== null && slot !== lastSlot) {
+        if (scheduled === null) {
+          console.log(windowDate + ': отложенная проверка после ожидания Chromium или загрузки магазина.');
+        }
         lastSlot = slot;
         const check = await refreshPromoPage(page, controls.inspect, {
           windowDate, lastAttempt, refreshedWindow, needsRecovery,
