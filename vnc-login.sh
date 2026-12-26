@@ -63,6 +63,7 @@ systemctl is-active --quiet "$service.service" ||
   fail 'Служба AutoReward не запущена.' "sudo systemctl restart $service && journalctl -u $service -n 30 --no-pager"
 
 manual_started=false
+marker_tmp=''
 session_dir="$(mktemp -d)"
 vnc_pid=''
 web_pid=''
@@ -81,6 +82,7 @@ cleanup() {
     fi
   done
   rm -rf -- "$session_dir"
+  if [[ -n $marker_tmp ]]; then rm -f -- "$marker_tmp"; fi
   if [[ $manual_started == true ]]; then
     rm -f /run/rust404promo-manual
     systemctl restart "$service.service" || printf '%s\n' 'Проверьте журнал rust404promo.' >&2
@@ -107,8 +109,15 @@ runuser -u "$service" -- x11vnc -storepasswd "$password_file" || fail 'Врем�
 section '2/3 · Запуск подключения'
 printf '  %s\n' 'Дождитесь сообщения «Подключение готово».'
 manual_started=true
-printf '%s\n' "$BASHPID" > /run/rust404promo-manual
-chmod 0644 /run/rust404promo-manual
+owner=$BASHPID
+read -r owner_stat < "/proc/$owner/stat"
+read -ra owner_fields <<< "${owner_stat##*) }"
+[[ ${owner_fields[19]:-} =~ ^[0-9]+$ ]] || fail 'Не удалось определить время запуска сеанса.'
+marker_tmp=$(mktemp /run/rust404promo-manual.XXXXXX)
+printf '%s %s\n' "$owner" "${owner_fields[19]}" > "$marker_tmp"
+chmod 0644 "$marker_tmp"
+mv -f -- "$marker_tmp" /run/rust404promo-manual
+marker_tmp=''
 systemctl restart "$service.service" || fail 'Не удалось запустить ручной браузер. Проверьте journalctl -u rust404promo.'
 display_ready=false
 for ((i=0; i<30; i++)); do
