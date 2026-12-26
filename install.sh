@@ -238,7 +238,15 @@ diagnose() {
     printf '  × Нет профиля. Выполните первый вход.\n'
     errors=$((errors+1))
   fi
-  if [[ -f /run/$service-manual ]]; then printf '  Есть отметка ручного входа.\n'; fi
+  if [[ -f /run/$service-manual ]]; then
+    if "$node_dir/bin/node" -e 'const fs = require("node:fs"); const m = require(process.argv[1]); process.exit(m.manualSessionAlive(fs.readFileSync("/run/rust404promo-manual", "utf8").trim()) ? 0 : 1)' "$app_dir/current/index.cjs" 2>/dev/null; then
+      printf '  Ручной вход активен. Завершите SSH-сеанс через Ctrl+C для возврата к расписанию.\n'
+    else
+      printf '  ! Осталась неактивная отметка ручного входа. Если журнал показывает ручной режим, перезапустите rust404promo.\n'
+    fi
+  else
+    printf '  Отметки ручного входа нет.\n'
+  fi
   if [[ -f "$test_override" ]]; then printf '  Включён тестовый режим.\n'; fi
   section 'Настройки systemd'
   systemctl show "$service.service" -p Environment --value 2>/dev/null | tr ' ' '\n' |

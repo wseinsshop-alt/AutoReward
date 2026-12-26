@@ -10,13 +10,18 @@ if [[ -e "$auth_file" && ! -O "$auth_file" ]]; then
 fi
 umask 0077
 
-# Root's temporary VNC session marker overrides automatic eco mode.
-if [[ -r /run/rust404promo-manual ]] && read -r owner < /run/rust404promo-manual &&
-   [[ $owner =~ ^[1-9][0-9]*$ && -d /proc/$owner ]]; then
-  export REWARD_MANUAL=1 REWARD_ECO=0
-  exec xvfb-run -n 99 -f "$auth_file" -s "-screen 0 1280x900x24 -nolisten tcp" "$@"
+# Root's temporary VNC lease contains PID and Linux process start time.
+# A bare PID is not sufficient: the kernel may reuse it after a disconnect.
+unset REWARD_MANUAL REWARD_MANUAL_OWNER
+if [[ -r /run/rust404promo-manual ]] && read -r owner started extra < /run/rust404promo-manual &&
+   [[ $owner =~ ^[1-9][0-9]*$ && $started =~ ^[0-9]+$ && -z $extra ]] &&
+   read -r stat 2>/dev/null < "/proc/$owner/stat"; then
+  read -ra fields <<< "${stat##*) }"
+  if [[ ${fields[0]:-} != [ZXx] && ${fields[19]:-} == "$started" ]]; then
+    export REWARD_MANUAL=1 REWARD_ECO=0 REWARD_MANUAL_OWNER="$owner $started"
+    exec xvfb-run -n 99 -f "$auth_file" -s "-screen 0 1280x900x24 -nolisten tcp" "$@"
+  fi
 fi
-unset REWARD_MANUAL
 paired=false
 if [[ -f /opt/h1reward/current/slot.cjs && -f browser-profile/Default/Preferences && ! -f login.enabled ]]; then
   paired=true
