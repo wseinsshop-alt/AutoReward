@@ -1,4 +1,4 @@
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { execFile } = require('node:child_process');
 const { constants, copyFile, readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -309,22 +309,58 @@ async function main() {
   }
 }
 
+// Check the exact lease as well as process identity. PID reuse, zombies,
+// missing markers and unreadable /proc entries all invalidate manual mode.
+function manualSessionAlive(expected, read = readFileSync) {
+  const match = /^([1-9][0-9]*) ([0-9]+)$/.exec(expected ?? '');
+  if (!match) return false;
+  try {
+    if (read('/run/rust404promo-manual', 'utf8').trim() !== expected) return false;
+    const stat = read('/proc/' + match[1] + '/stat', 'utf8');
+    const end = stat.lastIndexOf(') ');
+    if (end < 0) return false;
+    const fields = stat.slice(end + 2).trim().split(/\s+/);
+    return !/^[ZXx]$/.test(fields[0]) && fields[19] === match[2];
+  } catch {
+    return false;
+  }
+}
+
 // The manual session does not run the scheduler or interfere with user navigation.
-async function runManualBrowser(chromium = require('playwright').chromium) {
+async function runManualBrowser(chromium = require('playwright').chromium, {
+  owner = process.env.REWARD_MANUAL_OWNER, ownerAlive = manualSessionAlive, pollMs = 3000,
+} = {}) {
   const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(false));
   let finish;
+  let stopping = false;
+  let watchdog;
   const closed = new Promise(resolve => { finish = resolve; });
-  const stop = () => { browser.close().catch(finish); };
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    browser.close().then(finish, finish);
+  };
+  const checkOwner = () => {
+    if (!stopping && !ownerAlive(owner)) {
+      console.log('Ручной сеанс завершён или потерян. Возврат к автоматическому режиму.');
+      stop();
+    }
+  };
   browser.once('close', finish);
   process.once('SIGTERM', stop);
   try {
     const page = browser.pages()[0] ?? await browser.newPage();
     if (process.env.NOTIFY_SOCKET) await runFile('/usr/bin/systemd-notify', ['--ready']);
     console.log('Ручной вход: автоматические действия приостановлены.');
-    await openPromoPage(page);
+    if (owner || process.env.REWARD_MANUAL === '1') {
+      watchdog = setInterval(checkOwner, pollMs);
+      checkOwner();
+    }
+    if (!stopping) await openPromoPage(page);
     if (browser.pages().length === 0) finish();
     await closed;
   } finally {
+    clearInterval(watchdog);
     process.removeListener('SIGTERM', stop);
     browser.removeListener('close', finish);
     await browser.close().catch(() => {});
@@ -417,4 +453,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { promoControls, checkPromo, waitForPromo, browserOptions, idleDelay, runBrowser, runManualBrowser, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
+module.exports = { promoControls, checkPromo, waitForPromo, browserOptions, idleDelay, runBrowser, runManualBrowser, manualSessionAlive, loadLastAttempt, claimPromo, refreshPromoPage, createPageCheck };
