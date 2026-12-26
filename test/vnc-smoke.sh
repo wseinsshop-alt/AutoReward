@@ -6,12 +6,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
-# Use the actual marker-writing command from the login helper in a private fixture.
-marker_line="$(grep -F ' > /run/rust404promo-manual' "$root/vnc-login.sh")"
-[[ $(printf '%s\n' "$marker_line" | wc -l) == 1 ]]
-eval "$(printf '%s\n' "$marker_line" | sed "s@/run/rust404promo-manual@$tmp/manual@g")"
-read -r owner < "$tmp/manual"
-[[ $owner == "$BASHPID" && -d /proc/$owner ]]
+# Build the same PID/start-time lease in a private fixture.
+owner=$BASHPID
+read -r owner_stat < "/proc/$owner/stat"
+read -ra owner_fields <<< "${owner_stat##*) }"
+printf '%s %s\n' "$owner" "${owner_fields[19]}" > "$tmp/manual"
+[[ -s $tmp/manual ]]
 
 sed -e "s@/run/rust404promo-manual@$tmp/manual@g" \
     -e "s@/opt/h1reward/current/slot.cjs@$tmp/peer@g" \
@@ -59,6 +59,11 @@ CHECK
 
 timeout 90 bash "$tmp/start.sh" bash "$tmp/check.sh"
 
+# Reject a legacy PID-only marker and a mismatched process identity.
+printf '%s\n' "$owner" > "$tmp/manual"
+bash "$tmp/start.sh" bash -c '[[ $REWARD_ECO == 1 && ! -v REWARD_MANUAL ]]'
+printf '%s %s\n' "$owner" "$((owner_fields[19]+1))" > "$tmp/manual"
+bash "$tmp/start.sh" bash -c '[[ $REWARD_ECO == 1 && ! -v REWARD_MANUAL ]]'
 # Simulate session cleanup: normal eco mode must resume.
 rm -f -- "$tmp/manual"
 bash "$tmp/start.sh" bash -c '[[ $REWARD_ECO == 1 && ! -v REWARD_MANUAL ]]'
