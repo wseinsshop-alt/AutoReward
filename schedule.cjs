@@ -38,6 +38,12 @@ function createSchedule(env = process.env) {
     timeZone,
     duration,
     interval,
+    cycleDate(date) {
+      const now = localTime(date);
+      const beforeStart = Number(now.hour) * 60 + Number(now.minute) < start;
+      const cycle = Date.UTC(Number(now.year), Number(now.month) - 1, Number(now.day) - Number(beforeStart));
+      return new Date(cycle).toISOString().slice(0, 10);
+    },
     // Align checks to the configured start, even after a slow load or restart.
     checkSlot(date = new Date()) {
       const now = localTime(date);

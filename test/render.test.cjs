@@ -95,6 +95,30 @@ test('WIPE storefront in Chromium', async t => {
     assert.equal(await button.count(), 0);
   });
 
+  await t.test('respects a prefilled WIPE field and the actual project selector', async () => {
+    const prefilled = form.replace('value="OTHER"', 'readonly value="WIPE"');
+    const select = '<label class="ac-mode"><select><option value="other">X1</option></select></label>';
+    await page.setContent(select + prefilled);
+    assert.equal(await run(), '');
+    assert.deepEqual(writes, []);
+    await page.setContent(select.replace('other', 'vanilla2x') + prefilled);
+    await page.evaluate(() => { window.reply = 'Код WIPE активирован. На баланс зачислено 50 ₽.'; });
+    assert.equal(await run(), today);
+    assert.equal(await page.title(), 'WIPE');
+    assert.deepEqual(writes.splice(0), [today]);
+    await page.goto(url);
+  });
+
+  await t.test('reads next activation from the offer without submitting the prefilled form', async () => {
+    const next = 'Следующая активация с 01.03.2026, 05:08 МСК';
+    await page.setContent(form.replace('<p id="terms"></p>',
+      '<p>Бонус уже получен.</p><p>' + next + '</p>'));
+    const times = [];
+    assert.equal(await run({schedule:{currentWindow:()=>today, defer:(...args)=>times.push(args)}}), '');
+    assert.deepEqual(times, [[next, today]]);
+    assert.deepEqual(writes, []);
+  });
+
   await t.test('a code change during the durable write cancels the click', async () => {
     await page.setContent(form);
     assert.equal(await run({recordAttempt: async date => {

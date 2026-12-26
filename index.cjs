@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { promisify, stripVTControlCharacters } = require('node:util');
 const { createSchedule } = require('./schedule.cjs');
 
+const { withFollowUp } = require('./followup.cjs');
 const runFile = promisify(execFile);
 const promoUrl = new URL('https://404rust.ru/store/?view=promo&project=vanilla2x');
 const verificationPending = 'магазин ждёт проверки в Chromium. Если экран не исчезает, откройте браузер на VPS.';
@@ -101,6 +102,8 @@ function promoControls(page) {
     has: page.getByRole('heading', { name: /^WIPE$/i }),
   });
   const form = panel.locator('form.ac-activate');
+  const mode = visible(page.locator('.ac-mode select'));
+  const next = visible(panel.getByText(/^Следующая активация с /i)).first();
   const field = visible(form.locator('input[name="code"]'));
   const button = visible(form.getByRole('button', { name: /^Активировать$/i }));
   const used = visible(panel.getByText(/^Бонус уже получен[.!]?$/i)).first();
@@ -112,17 +115,24 @@ function promoControls(page) {
   const success = visible(result.filter({ hasText: /^Код WIPE активирован(?:[.!]|\s|$)/i }));
   const rejected = visible(result.filter({ hasText: /^Этот код сейчас недоступен\. Можно ввести другой\.$/i }));
   const inspect = createPageCheck(page, used);
+  const correctProject = async () => !await mode.count()
+    || (await mode.count() === 1 && await mode.inputValue({ timeout: 1500 }) === 'vanilla2x');
 
   async function readResult() {
     await success.or(used).or(rejected).or(form.getByRole('alert')).first()
-      .waitFor({ state: 'visible', timeout: 15000 });
-    if (!isPromoPage(page)) return 'unknown';
-    if (await success.isVisible()) return 'success';
+      .waitFor({ state: 'visible', timeout: 20000 });
+    if (!isPromoPage(page) || !await correctProject()) return 'unknown';
+    if (await success.isVisible()) {
+      const text = await success.innerText({ timeout: 1500 });
+      const amount = /На баланс зачислено\s+([0-9]+(?:[.,]\d{1,2})?)\s*₽/iu.exec(text);
+      if (amount) console.log('Подтверждённое зачисление WIPE: ' + amount[1] + ' ₽.');
+      return 'success';
+    }
     if (await used.isVisible()) return 'used';
     return await rejected.isVisible() ? 'unavailable' : 'unknown';
   }
 
-  return { field, button, used, unavailable, rejected, loadError, profileError, inspect, readResult };
+  return { field, button, used, unavailable, rejected, loadError, profileError, inspect, readResult, next, correctProject };
 }
 
 // Keep the attempt unrecorded until the correct form is filled and actionable.
@@ -132,7 +142,18 @@ async function checkPromo(page, controls, { windowDate, lastAttempt, schedule, r
   // Only retry a failed profile lookup, before filling or submitting anything.
   for (let retry = 0; ; retry++) {
     const ready = await waitForPromo(page, button, used.or(controls.loadError), 35000);
-    const problem = await inspect({ beforeClick: true });
+    const problem = await inspect();
+    if (!problem && !await controls.correctProject()) {
+      console.log('Проверка: выбран другой режим магазина. Ожидается Классика X2.');
+      return lastAttempt;
+    }
+    if (!problem && await used.isVisible()) {
+      console.log('Проверка: бонус уже получен.');
+      if (schedule.defer && await controls.next.isVisible()) {
+        schedule.defer(await controls.next.innerText({ timeout: 1500 }), windowDate);
+      }
+      return lastAttempt;
+    }
     if (problem) {
       console.log('Проверка: ' + problem);
       return lastAttempt;
@@ -157,13 +178,16 @@ async function checkPromo(page, controls, { windowDate, lastAttempt, schedule, r
     console.log('Проверка: не найдена однозначная форма WIPE.');
     return lastAttempt;
   }
-  const eligible = async () => !await inspect({ beforeClick: true })
+  const eligible = async () => !await inspect({ beforeClick: true }) && await controls.correctProject()
     && !await unavailable.isVisible() && !await rejected.isVisible()
     && await field.inputValue({ timeout: 1500 }) === 'WIPE'
     && await button.isEnabled({ timeout: 1500 }) && schedule.currentWindow() === windowDate;
   try {
     if (schedule.currentWindow() !== windowDate) return lastAttempt;
-    await field.fill('WIPE', { timeout: 5000 });
+    // The current store pre-fills WIPE for an available offer. Do not clear it.
+    if (await field.inputValue({ timeout: 1500 }) !== 'WIPE') {
+      await field.fill('WIPE', { timeout: 5000 });
+    }
     await button.click({ trial: true, timeout: 5000 });
     if (!await eligible()) return lastAttempt;
   } catch {
@@ -250,13 +274,14 @@ function browserOptions(eco) {
   return {
     headless: eco,
     channel: 'chromium',
+    locale: 'ru-RU',
     args: ['--disk-cache-size=8388608'],
   };
 }
 
 async function main() {
   if (process.env.REWARD_MANUAL === '1') return runManualBrowser();
-  const schedule = createSchedule();
+  const schedule = withFollowUp(createSchedule());
   const eco = !schedule.testMode && (process.env.REWARD_ECO === undefined
     ? existsSync('eco.enabled') : process.env.REWARD_ECO === '1');
   let lastAttempt = await loadLastAttempt(schedule);
@@ -269,7 +294,7 @@ async function main() {
   for (;;) {
     const requestedAt = new Date();
     const current = schedule.currentWindow(requestedAt);
-    if (current && current !== lastAttempt) {
+    if (current && current !== lastAttempt && schedule.checkSlot(requestedAt) !== null) {
       await require('./slot.cjs')(async () => {
         if (schedule.currentWindow() === current) {
           await runBrowser(schedule, lastAttempt, true, undefined, requestedAt);
@@ -376,6 +401,8 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
           if (eco && lastAttempt === windowDate) return;
         }
       }
+      // Release the shared browser lock between checks so H1Reward can run too.
+      if (eco) return;
       await delay(idleDelay());
     }
   } finally {
@@ -385,7 +412,7 @@ async function runBrowser(schedule, lastAttempt, eco, chromium = require('playwr
 
 if (require.main === module) {
   main().catch((error) => {
-    console.error(error.message);
+    console.error('Ошибка AutoReward:', error.name, error.code || '', 'Проверьте журнал и выполните install.sh --check.');
     process.exitCode = 1;
   });
 }

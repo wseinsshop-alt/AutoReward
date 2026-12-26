@@ -18,3 +18,5 @@ playwright/.auth/
 ssh-session/
 eco.enabled
 login.enabled
+
+next-check.json*

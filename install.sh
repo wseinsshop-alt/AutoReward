@@ -103,22 +103,37 @@ task() {
     return
   fi
   log=$(mktemp) || return 1
-  if "$@" >"$log" 2>&1; then
-    rm -f -- "$log"
-    if (( SECONDS - started >= 5 )); then
-      printf '    %s✓%s  %s с\n' "$green" "$reset" "$((SECONDS-started))"
-    fi
-  else
-    code=$?
+  # Stream a short heartbeat on long SSH installs. APT itself stays in the
+  # foreground so it handles signals normally and owns its package locks.
+  local ticker
+  (
+    trap 'if [[ -n ${timer:-} ]]; then kill "$timer" 2>/dev/null || true; fi; exit 0' TERM
+    while true; do
+      sleep 20 &
+      timer=$!
+      wait "$timer" || exit 0
+      timer=''
+      printf '    %s…%s  %s · %s с\n' "$second" "$reset" "$label" "$((SECONDS-started))" >&2
+    done
+  ) </dev/null >/dev/null 7>&- 8>&- 9>&- &
+  ticker=$!
+  code=0
+  "$@" >"$log" 2>&1 || code=$?
+  kill "$ticker" 2>/dev/null || true
+  wait "$ticker" 2>/dev/null || true
+  if (( code )); then
     printf '  %s×%s  %s (код %d)\n' "$red" "$reset" "$label" "$code" >&2
     tail -n 25 "$log" >&2
-    rm -f -- "$log"
-    return "$code"
+  else
+    printf '    %s✓%s  Готово за %s с\n' "$green" "$reset" "$((SECONDS-started))"
   fi
+  rm -f -- "$log"
+  return "$code"
 }
 
 commands() {
   section 'Управление на VPS'
+  printf '  sudo bash %s/current/install.sh --check\n' "$app_dir"
   printf '  %s\n' 'sudo systemctl status rust404promo --no-pager' \
     'sudo journalctl -u rust404promo -n 30 -f'
   printf '\n'
@@ -148,6 +163,10 @@ done_message() {
 
 prompt() {
   local answer
+  if [[ $unattended == true ]]; then
+    printf '%s' "${3-$2}"
+    return
+  fi
   printf '  %s' "$1" >&2
   if (( ui_width < 60 )); then printf '\n' >&2; fi
   printf '  %s[%s]%s  ›  ' "$second" "$2" "$reset" >&2
@@ -184,9 +203,65 @@ schedule_summary() {
   printf '\n'
 }
 
+diagnose() {
+  local errors=0 address code active chrome_dir
+  banner 'ДИАГНОСТИКА'
+  section 'Служба и профиль'
+  if active=$(systemctl is-active "$service.service" 2>/dev/null) && [[ $active == active ]]; then
+    done_message 'Служба работает'
+  else
+    printf '  × Служба не запущена. Проверьте systemd.\n'
+    errors=$((errors+1))
+  fi
+  if ! systemctl is-enabled --quiet "$service.service" 2>/dev/null; then
+    printf '  × Автозапуск выключен.\n'
+    errors=$((errors+1))
+  fi
+  if [[ ! -x "$node_dir/bin/node" || ! -r "$app_dir/current/index.cjs" ||
+        ! -r "$app_dir/current/node_modules/playwright/package.json" ]]; then
+    printf '  × Не найдены файлы программы. Повторите установку.\n'
+    errors=$((errors+1))
+  else
+    done_message 'Node.js и файлы приложения на месте'
+    chrome_dir=$(sed -n 's|^Environment=PLAYWRIGHT_BROWSERS_PATH=||p' "$unit_path" 2>/dev/null | tail -n 1) || chrome_dir=''
+    if [[ $chrome_dir =~ ^/opt/reward-chromium/[0-9.]+$ ]] &&
+       compgen -G "$chrome_dir/chromium-*/chrome-linux*/chrome" >/dev/null; then
+      done_message 'Сборка Chromium найдена'
+    else
+      printf '  × Сборка Chromium не найдена. Повторите установку.\n'
+      errors=$((errors+1))
+    fi
+  fi
+  if [[ -s "$data_dir/browser-profile/Default/Preferences" ]]; then
+    done_message 'Профиль существует. Авторизацию показывает журнал.'
+  else
+    printf '  × Нет профиля. Выполните первый вход.\n'
+    errors=$((errors+1))
+  fi
+  if [[ -f /run/$service-manual ]]; then printf '  Есть отметка ручного входа.\n'; fi
+  if [[ -f "$test_override" ]]; then printf '  Включён тестовый режим.\n'; fi
+  section 'Настройки systemd'
+  systemctl show "$service.service" -p Environment --value 2>/dev/null | tr ' ' '\n' |
+    grep -E '^PROMO_(HOUR|MINUTE|TIME_ZONE|WINDOW_MINUTES|INTERVAL_MINUTES|TEST_MODE)=[a-zA-Z0-9_+./:-]+$' || true
+  section 'Доступность HTTPS с VPS'
+  for address in 'https://404rust.ru/store/?view=promo&project=vanilla2x' 'https://store.404rust.ru/api/portal/session?project=vanilla2x'; do
+    if code=$(curl -q -sS -o /dev/null --connect-timeout 8 --max-time 15 -w '%{http_code}' "$address") &&
+       [[ $code =~ ^[23][0-9][0-9]$ ]]; then
+      done_message "$address · HTTP $code"
+    else
+      printf '  × %s · HTTP %s. Проверьте DNS и доступ с VPS.\n' "$address" "${code:-000}"
+      errors=$((errors+1))
+    fi
+  done
+  commands
+  (( errors == 0 ))
+}
+
+test_mode=false
+unattended=false
+[[ $# -le 1 ]] || fail 'Используйте только один режим. См. bash install.sh --help.'
 case "${1:-}" in
   --preview)
-    [[ $# == 1 ]] || fail 'Используйте --preview отдельно.'
     banner 'ПРЕДПРОСМОТР'
     printf '  Без изменений на сервере.\n'
     time=05:00 zone=Europe/Moscow window=10 interval=2
@@ -197,15 +272,18 @@ case "${1:-}" in
   --help|-h)
     printf '%s\n' 'AutoReward  /  Промокод 404 Rust' '  sudo bash install.sh [--test]' '  --test  Проверка каждые две минуты. Возможен реальный клик.' \
       '  bash install.sh --preview    Пример без установки и без root' \
+      '  sudo bash install.sh --yes   Установить с сохранёнными настройками или значениями по умолчанию' \
+      '  sudo bash install.sh --check Диагностика без запуска браузера и получения бонуса' \
       '  INSTALL_VERBOSE=1            Полный вывод установки пакетов' \
       '  NO_COLOR=1                   Отключить цвет'
     exit 0 ;;
-esac
-
-test_mode=false
-case "$#:$*" in
-  0:) ;;
-  1:--test) test_mode=true ;;
+  --check)
+    [[ $EUID == 0 ]] || fail 'Для проверки профиля запустите sudo bash install.sh --check.'
+    diagnose
+    exit 0 ;;
+  --yes) unattended=true ;;
+  --test) test_mode=true ;;
+  '') ;;
   *) fail 'Неизвестный параметр. См. bash install.sh --help.' ;;
 esac
 
@@ -225,7 +303,7 @@ case "$(uname -m)" in
   *) fail 'Поддерживаются процессоры x86_64 и aarch64.' ;;
 esac
 
-app_files=(slot.cjs index.cjs schedule.cjs package.json package-lock.json vnc-login.sh start.sh)
+app_files=(install.sh slot.cjs index.cjs schedule.cjs followup.cjs package.json package-lock.json vnc-login.sh start.sh)
 for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
@@ -269,8 +347,13 @@ valid_minutes "$default_interval" || default_interval=2
 mode='УСТАНОВКА'
 [[ ! -f $unit_path ]] || mode='ОБНОВЛЕНИЕ'
 banner "$mode"
-section 'Настройка расписания'
-printf '  Enter оставляет значение в квадратных скобках.\n\n'
+if [[ $unattended == true ]]; then
+  section 'Автоматическая установка'
+  printf '  Использую сохранённое расписание или начальные значения.\n'
+else
+  section 'Настройка расписания'
+  printf '  Enter оставляет значение в квадратных скобках.\n\n'
+fi
 while true; do
   time="$(prompt 'Время старта (ЧЧ:ММ)' "$default_time")" || exit 1
   if [[ $time =~ ^[[:space:]]*([01]?[0-9]|2[0-3]):([0-5][0-9])[[:space:]]*$ ]]; then
@@ -315,7 +398,10 @@ if [[ -f "$unit_path" ]]; then
   printf '\n  Служба перезапустится с текущим профилем браузера.\n'
 fi
 printf '\n'
-answer="$(prompt 'Установить и запустить? (да / yes)' 'нет')" || exit 1
+answer=yes
+if [[ $unattended != true ]]; then
+  answer="$(prompt 'Установить и запустить? (да / yes)' 'нет')" || exit 1
+fi
 case "${answer,,}" in
   y|yes|д|да) ;;
   *) printf '\n  Установка отменена.\n'; exit 0 ;;
@@ -369,7 +455,7 @@ APT
 apt_task() {
   local label=$1
   shift
-  INSTALL_VERBOSE=1 task "$label" apt_retry apt-get \
+  task "$label" apt_retry apt-get \
     -o DPkg::Lock::Timeout=120 \
     -o Acquire::Retries=2 \
     -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
@@ -397,12 +483,12 @@ node="$node_dir/bin/node"
 if [[ ! -x $node || $("$node" --version) != v22.* ]]; then
   printf '         ›  Загрузка Node.js и проверка контрольной суммы\n'
   node_url=https://nodejs.org/dist/latest-v22.x
-  curl --retry 3 -fsSLo "$downloads/SHASUMS256.txt" "$node_url/SHASUMS256.txt"
+  curl --connect-timeout 15 --max-time 300 --retry 3 -fsSLo "$downloads/SHASUMS256.txt" "$node_url/SHASUMS256.txt"
   archive="$(awk -v arch="$node_arch" '
     $2 ~ ("^node-v22[.][0-9]+[.][0-9]+-linux-" arch "[.]tar[.]xz$") { print $2; exit }
   ' "$downloads/SHASUMS256.txt")"
   [[ -n $archive ]] || fail 'Не удалось найти архив Node.js 22.'
-  curl --retry 3 -fsSLo "$downloads/$archive" "$node_url/$archive"
+  curl --connect-timeout 15 --max-time 300 --retry 3 -fsSLo "$downloads/$archive" "$node_url/$archive"
   (
     cd -- "$downloads"
     awk -v file="$archive" '$2 == file' SHASUMS256.txt | sha256sum -c -
@@ -432,7 +518,7 @@ done
   cd -- "$release" && task 'Зависимости приложения' npm ci --cache "$downloads/npm-cache" --ignore-scripts --no-audit --no-fund
 ) || fail 'Не удалось установить зависимости приложения.'
 playwright_cli="$release/node_modules/playwright/cli.js"
-INSTALL_VERBOSE=1 task 'Системные библиотеки Chromium' chromium_dependencies "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
+task 'Системные библиотеки Chromium' chromium_dependencies "$node" "$playwright_cli" install-deps chromium || fail 'Не удалось установить пакеты для Chromium.'
 # Shared, read-only browser build. Never share cookies or profile directories.
 pw_version=$("$node" -p "require('$release/node_modules/playwright/package.json').version")
 browser_dir="/opt/reward-chromium/$pw_version"
@@ -487,6 +573,10 @@ WantedBy=multi-user.target
 UNIT
 
 stage 4
+if command -v systemd-analyze >/dev/null; then
+  task 'Проверка файла службы' systemd-analyze verify "$downloads/new.service" ||
+    fail 'systemd не принял новую конфигурацию. Текущая версия сохранена.'
+fi
 # Keep the old program and settings available if systemd cannot start the update.
 was_active=false
 if systemctl is-active --quiet "$service.service"; then was_active=true; fi
@@ -567,4 +657,9 @@ if [[ $first_slot == true && -f /opt/h1reward/current/slot.cjs &&
   systemctl try-restart h1reward.service || printf 'Проверьте состояние службы h1reward.\n' >&2
 fi
 
-next_steps
+if [[ -s "$data_dir/browser-profile/Default/Preferences" ]]; then
+  done_message 'Профиль сохранён. Проверьте авторизацию в журнале.'
+  commands
+else
+  next_steps
+fi
