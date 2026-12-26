@@ -70,7 +70,13 @@ web_pid=''
 # Called indirectly by the EXIT trap.
 # shellcheck disable=SC2329
 cleanup() {
-  local pid
+  trap '' HUP INT TERM PIPE
+  local pid i
+  # Revoke first, even if a transport refuses to exit. Give Playwright time
+  # to flush the persistent profile before systemd stops the whole cgroup.
+  if [[ $manual_started == true ]]; then
+    rm -f /run/rust404promo-manual
+  fi
   for pid in "$web_pid" "$vnc_pid"; do
     if [[ -n $pid ]]; then
       kill "$pid" 2>/dev/null || true
@@ -78,14 +84,22 @@ cleanup() {
   done
   for pid in "$web_pid" "$vnc_pid"; do
     if [[ -n $pid ]]; then
+      for ((i=0; i<30; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      kill -KILL "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
     fi
   done
   rm -rf -- "$session_dir"
   if [[ -n $marker_tmp ]]; then rm -f -- "$marker_tmp"; fi
   if [[ $manual_started == true ]]; then
-    rm -f /run/rust404promo-manual
-    systemctl restart "$service.service" || printf '%s\n' 'Проверьте журнал rust404promo.' >&2
+    for ((i=0; i<10; i++)); do
+      timeout 2 systemctl is-active --quiet "$service.service" || break
+      sleep 1
+    done
+    timeout 5 systemctl --no-block restart "$service.service" || printf '%s\n' 'Проверьте журнал rust404promo.' >&2
   fi
 }
 trap cleanup EXIT
@@ -133,7 +147,7 @@ if [[ $display_ready != true ]]; then
 fi
 install -m 0600 -o "$service" -g "$service_group" -- "$auth_file" "$session_auth_file" ||
   fail 'Не удалось подготовить файл авторизации X11.'
-runuser -u "$service" -- env DISPLAY=:99 XAUTHORITY="$session_auth_file" \
+setpriv --pdeathsig TERM runuser -u "$service" -- env DISPLAY=:99 XAUTHORITY="$session_auth_file" \
   x11vnc -norc -display :99 -auth "$session_auth_file" \
   -localhost -listen 127.0.0.1 -no6 -rfbport "$vnc_port" -rfbauth "$password_file" \
   -forever -noshm >"$vnc_log" 2>&1 9>&- 10>&- 7>&- &
@@ -142,7 +156,7 @@ pids=("$vnc_pid")
 logs=("$vnc_log")
 
 if [[ $tiger == false ]]; then
-  runuser -u "$service" -- websockify --web="$web_root" \
+  setpriv --pdeathsig TERM runuser -u "$service" -- websockify --web="$web_root" \
     "127.0.0.1:$web_port" "127.0.0.1:$vnc_port" >"$web_log" 2>&1 9>&- 10>&- 7>&- &
   web_pid=$!
   pids+=("$web_pid")
@@ -176,9 +190,54 @@ else
   printf '    %shttp://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale%s\n' "$second" "$reset"
 fi
 printf '\n  %s\n' 'Для подключения используйте временный пароль. Оставьте окно SSH открытым.' \
-  'После входа в Steam закройте просмотр и нажмите здесь Ctrl+C.'
+  'Первое подключение ожидается 10 минут. После отключения есть 60 секунд на возврат.' \
+  'Лимит сеанса — 2 часа. Чтобы завершить вход сразу, нажмите Ctrl+C.'
 printf '\n'
 
-wait -n "${pids[@]}" || true
-tail -n 8 "${logs[@]}" >&2
-fail 'Сеанс входа завершился. Чтобы подключиться снова, повторите команду SSH.'
+# Both TigerVNC and websockify end up on the same IPv4 loopback listener.
+# Count ESTABLISHED server sockets only. HTTP requests for vnc.html, the
+# listener itself and TIME_WAIT must not start or prolong a viewing session.
+watch_viewers() {
+  local port pid rc deadline updated connected=false limit=$((SECONDS + 7200))
+  printf -v port '%04X' "$vnc_port"
+  deadline=$((SECONDS + 600))
+  while :; do
+    for pid in "${pids[@]}"; do
+      kill -0 "$pid" 2>/dev/null || return 1
+    done
+    [[ -f /run/rust404promo-manual ]] || return 0
+    (( SECONDS < limit )) || return 0
+    updated=$(stat -c %Y /run/rust404promo-manual) || return 1
+    (( EPOCHSECONDS - updated < 300 )) || return 0
+    touch -c /run/rust404promo-manual || return 1
+    if awk -v addr="0100007F:$port" '
+      $2 == addr && $4 == "01" { found=1 }
+      END { if (!found) exit 1 }
+    ' /proc/net/tcp; then
+      connected=true
+    else
+      if [[ $connected == true ]]; then
+        connected=false
+        deadline=$((SECONDS + 60))
+        printf '%s\n' 'Просмотр отключён. На переподключение есть 60 секунд.'
+      fi
+      if (( SECONDS >= deadline )); then
+        return 0
+      fi
+    fi
+    # Timed read distinguishes terminal EOF from an idle SSH connection.
+    if IFS= read -r -t 1 _; then
+      continue
+    else
+      rc=$?
+      (( rc > 128 )) || return 0
+    fi
+  done
+}
+
+if watch_viewers; then
+  printf '%s\n' 'Ручной вход завершён. Возврат к расписанию.'
+else
+  tail -n 8 "${logs[@]}" >&2
+  fail 'Сеанс входа завершился. Чтобы подключиться снова, повторите команду SSH.'
+fi

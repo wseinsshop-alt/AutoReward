@@ -59,6 +59,9 @@ CHECK
 
 timeout 90 bash "$tmp/start.sh" bash "$tmp/check.sh"
 
+# A stalled but still live SSH owner must not re-enter manual mode.
+touch -d '6 minutes ago' "$tmp/manual"
+bash "$tmp/start.sh" bash -c '[[ $REWARD_ECO == 1 && ! -v REWARD_MANUAL ]]'
 # Reject a legacy PID-only marker and a mismatched process identity.
 printf '%s\n' "$owner" > "$tmp/manual"
 bash "$tmp/start.sh" bash -c '[[ $REWARD_ECO == 1 && ! -v REWARD_MANUAL ]]'

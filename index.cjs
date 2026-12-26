@@ -1,4 +1,4 @@
-const { existsSync, readFileSync } = require('node:fs');
+const { existsSync, readFileSync, statSync } = require('node:fs');
 const { execFile } = require('node:child_process');
 const { constants, copyFile, readFile, rename, writeFile } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -311,11 +311,14 @@ async function main() {
 
 // Check the exact lease as well as process identity. PID reuse, zombies,
 // missing markers and unreadable /proc entries all invalidate manual mode.
-function manualSessionAlive(expected, read = readFileSync) {
+function manualSessionAlive(expected, read = readFileSync, getStat = statSync) {
   const match = /^([1-9][0-9]*) ([0-9]+)$/.exec(expected ?? '');
   if (!match) return false;
   try {
-    if (read('/run/rust404promo-manual', 'utf8').trim() !== expected) return false;
+    const marker = '/run/rust404promo-manual';
+    if (read(marker, 'utf8').trim() !== expected) return false;
+    // A suspended helper cannot renew its lease.
+    if (Date.now() - getStat(marker).mtimeMs >= 300_000) return false;
     const stat = read('/proc/' + match[1] + '/stat', 'utf8');
     const end = stat.lastIndexOf(') ');
     if (end < 0) return false;
@@ -333,11 +336,14 @@ async function runManualBrowser(chromium = require('playwright').chromium, {
   const browser = await chromium.launchPersistentContext('./browser-profile', browserOptions(false));
   let finish;
   let stopping = false;
-  let watchdog;
+  let watchdog, closeTimeout;
   const closed = new Promise(resolve => { finish = resolve; });
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    // If Chromium stops answering, let systemd reap the service cgroup.
+    closeTimeout = setTimeout(() => process.exit(1), 15_000);
+    closeTimeout.unref();
     browser.close().then(finish, finish);
   };
   const checkOwner = () => {
@@ -364,6 +370,7 @@ async function runManualBrowser(chromium = require('playwright').chromium, {
     process.removeListener('SIGTERM', stop);
     browser.removeListener('close', finish);
     await browser.close().catch(() => {});
+    clearTimeout(closeTimeout);
   }
 }
 

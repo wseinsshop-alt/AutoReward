@@ -9,6 +9,15 @@ const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
 const fields = stat.slice(stat.lastIndexOf(') ') + 2).trim().split(/\s+/);
 const lease = pid + ' ' + fields[19];
 
+function alive(token, read, age = 0) {
+  return manualSessionAlive(token, read, () => ({ mtimeMs: Date.now() - age }));
+}
+
+test('a live helper must renew its lease', () => {
+  assert.equal(alive(lease, reader(), 240_000), true);
+  assert.equal(alive(lease, reader(), 301_000), false);
+});
+
 function reader(marker = lease, proc = stat) {
   return path => {
     if (path === '/run/rust404promo-manual') return marker + '\n';
@@ -18,18 +27,18 @@ function reader(marker = lease, proc = stat) {
 }
 
 test('manual lease requires the same PID and process start time', () => {
-  assert.equal(manualSessionAlive(lease, reader()), true);
-  assert.equal(manualSessionAlive(String(pid), reader()), false);
-  assert.equal(manualSessionAlive(lease, reader('')), false);
-  assert.equal(manualSessionAlive(lease, reader(pid + ' 0')), false);
+  assert.equal(alive(lease, reader()), true);
+  assert.equal(alive(String(pid), reader()), false);
+  assert.equal(alive(lease, reader('')), false);
+  assert.equal(alive(lease, reader(pid + ' 0')), false);
   const changed = [...fields];
   changed[19] = String(Number(changed[19]) + 1);
-  assert.equal(manualSessionAlive(lease, reader(lease, pid + ' (test) ' + changed.join(' '))), false);
+  assert.equal(alive(lease, reader(lease, pid + ' (test) ' + changed.join(' '))), false);
   changed[19] = fields[19];
   changed[0] = 'Z';
-  assert.equal(manualSessionAlive(lease, reader(lease, pid + ' (test) ' + changed.join(' '))), false);
-  assert.equal(manualSessionAlive(lease, () => { throw new Error('missing'); }), false);
-  assert.equal(manualSessionAlive(lease, reader(lease, 'invalid')), false);
+  assert.equal(alive(lease, reader(lease, pid + ' (test) ' + changed.join(' '))), false);
+  assert.equal(alive(lease, () => { throw new Error('missing'); }), false);
+  assert.equal(alive(lease, reader(lease, 'invalid')), false);
 });
 
 test('manual browser closes when its SSH owner disappears', { timeout: 2000 }, async () => {

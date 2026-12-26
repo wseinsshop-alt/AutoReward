@@ -15,6 +15,7 @@ umask 0077
 unset REWARD_MANUAL REWARD_MANUAL_OWNER
 if [[ -r /run/rust404promo-manual ]] && read -r owner started extra < /run/rust404promo-manual &&
    [[ $owner =~ ^[1-9][0-9]*$ && $started =~ ^[0-9]+$ && -z $extra ]] &&
+   updated=$(stat -c %Y /run/rust404promo-manual) && (( EPOCHSECONDS - updated < 300 )) &&
    read -r stat 2>/dev/null < "/proc/$owner/stat"; then
   read -ra fields <<< "${stat##*) }"
   if [[ ${fields[0]:-} != [ZXx] && ${fields[19]:-} == "$started" ]]; then
