@@ -136,6 +136,32 @@ STUB
   [[ $output != *private* && $output == *'PROMO_HOUR=19'* ]]
   mock_settings=${mock_settings/PROMO_HOUR=19/PROMO_HOUR=05}
   if check_schedule >/dev/null; then exit 1; fi
+  # Numeric equality in both directions, including digits invalid in octal.
+  set_clock() {
+    sed -i -E "s/PROMO_HOUR=.*/PROMO_HOUR=$1/; s/PROMO_MINUTE=.*/PROMO_MINUTE=$2/" "$unit_path"
+    mock_settings=$(sed -n 's/^Environment=//p' "$unit_path" |
+      sed -E "s/PROMO_HOUR=.*/PROMO_HOUR=$3/; s/PROMO_MINUTE=.*/PROMO_MINUTE=$4/" | tr '\n' ' ')
+  }
+  previous_clock=''
+  for pair in '05 00 5 0' '5 0 05 00' '08 09 8 9' '00 00 0 0' '23 59 23 59'; do
+    read -r h m hh mm <<< "$pair"
+    set_clock "$h" "$m" "$hh" "$mm"
+    check_schedule >/dev/null
+  done
+  for pair in '05 00 6 0' '05 00 5 1' '05 00 24 0' '05 00 5 60' '05 00 x 0' '05 00 5 0+0'; do
+    read -r h m hh mm <<< "$pair"
+    set_clock "$h" "$m" "$hh" "$mm"
+    if check_schedule >/dev/null; then exit 1; fi
+  done
+  set_clock 19 30 5 0
+  previous_clock=$'PROMO_HOUR=5\nPROMO_MINUTE=0'
+  time=19:30
+  check_schedule >/dev/null
+  [[ $time == 05:00 ]]
+  output=$(check_schedule report)
+  [[ $output == *DropInPaths* ]]
+  set_clock 19 30 6 0
+  if check_schedule >/dev/null; then exit 1; fi
 )
 
 echo 'AutoReward · проверка установщика пройдена'

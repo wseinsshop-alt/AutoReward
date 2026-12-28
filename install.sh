@@ -238,7 +238,8 @@ check_https() {
 # Compare the unit on disk with the settings loaded by systemd. Never print
 # the whole Environment property, which may contain unrelated secrets.
 check_schedule() {
-  local settings key saved loaded failed=0
+  local settings key saved loaded previous limit failed=0
+  local mode=${1:-install}
   local -a keys=(PROMO_HOUR PROMO_MINUTE PROMO_TIME_ZONE PROMO_WINDOW_MINUTES PROMO_INTERVAL_MINUTES)
   if ! settings=$(systemctl show "$service.service" -p Environment --value); then
     printf '  × Не удалось прочитать расписание systemd.\n'
@@ -253,8 +254,34 @@ check_schedule() {
       continue
     fi
     printf '  %s=%s\n' "$key" "$loaded"
+    case "$key" in
+      *_HOUR|*_MINUTE)
+        limit=59
+        if [[ $key == *_HOUR ]]; then limit=23; fi
+        if [[ ! $loaded =~ ^[0-9]{1,2}$ || ! $saved =~ ^[0-9]{1,2}$ ]] ||
+           (( 10#$loaded > limit || 10#$saved > limit )); then
+          printf '  × %s вне допустимого диапазона или отсутствует.\n' "$key"
+          failed=1
+          continue
+        fi
+        # Compare as decimal even for 08 and 09. Keep the unit file unchanged.
+        if (( 10#$loaded == 10#$saved )); then continue; fi
+        previous=$(sed -n "s/^$key=//p" <<< "${previous_clock:-}" | tail -n 1)
+        if [[ $mode == report ]] || { [[ $previous =~ ^[0-9]{1,2}$ ]] && (( 10#$loaded == 10#$previous )); }; then
+          printf '  ! %s в файле службы — %s, в systemd — %s. Проверьте systemctl show %s -p DropInPaths.\n' \
+            "$key" "$saved" "$loaded" "$service"
+          if [[ $mode == install ]]; then
+            if [[ $key == *_HOUR ]]; then
+              printf -v time '%02d:%s' "$((10#$loaded))" "${time#*:}"
+            else
+              printf -v time '%s:%02d' "${time%:*}" "$((10#$loaded))"
+            fi
+          fi
+          continue
+        fi ;;
+    esac
     if [[ $loaded != "$saved" ]]; then
-      printf '  × %s отличается от файла службы. Проверьте переопределения systemd.\n' "$key"
+      printf '  × %s отличается от файла службы. Проверьте systemctl show %s -p DropInPaths.\n' "$key" "$service"
       failed=1
     fi
   done
@@ -309,7 +336,7 @@ diagnose() {
     printf '  Отметки ручного входа нет.\n'
   fi
   section 'Настройки systemd'
-  check_schedule || errors=$((errors+1))
+  check_schedule report || errors=$((errors+1))
   section 'Доступность HTTPS с VPS'
   for address in 'https://404rust.ru/store/?view=promo&project=vanilla2x' 'https://store.404rust.ru/api/portal/session?project=vanilla2x'; do
     check_https "$address" || errors=$((errors+1))
@@ -433,6 +460,15 @@ done
 
 exec 9>/run/rust404promo-install.lock
 flock -n 9 || fail 'Другой экземпляр установщика уже запущен.'
+
+# Keep an existing systemd clock override on unattended upgrades. Compare
+# again after daemon-reload, before restarting the service.
+previous_clock=''
+if [[ $unattended == true && -f $unit_path ]]; then
+  previous_clock=$(systemctl show "$service.service" -p Environment --value |
+    tr ' ' '\n' | sed -nE '/^PROMO_(HOUR|MINUTE)=[0-9]{1,2}$/p') ||
+    fail 'Не удалось прочитать действующие настройки systemd.'
+fi
 
 saved_setting() {
   local value=''
@@ -734,6 +770,7 @@ first_slot=false
 
 switch_release "$release"
 keep_release=true
+schedule_failed=false
 start_service() {
   if [[ $test_mode == true ]]; then
     install -D -m 0644 "$downloads/test.conf" "$test_override" || return 1
@@ -742,7 +779,7 @@ start_service() {
   fi
   install -m 0644 "$downloads/new.service" "$unit_path" &&
     systemctl daemon-reload &&
-    check_schedule &&
+    { check_schedule || { schedule_failed=true; return 1; }; } &&
     systemctl restart "$service.service" &&
     systemctl is-active --quiet "$service.service" &&
     systemctl enable "$service.service"
@@ -769,6 +806,9 @@ if ! start_service; then
     systemctl disable "$service.service" || true
     rm -f -- "$unit_path"
     systemctl daemon-reload
+  fi
+  if [[ $schedule_failed == true ]]; then
+    fail "Проверка расписания не пройдена. Изменения отменены. Проверьте systemctl show $service -p DropInPaths"
   fi
   fail "Не удалось запустить службу. Журнал: journalctl -u $service -n 30 --no-pager"
 fi
