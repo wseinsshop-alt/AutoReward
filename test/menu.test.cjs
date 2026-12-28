@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { Readable } = require('node:stream');
+const { Readable, PassThrough } = require('node:stream');
 const profile = require('../menu-plan.cjs');
 const service = require('../menu-service.cjs');
 const { main } = require('../menu.cjs');
@@ -163,4 +163,27 @@ test('deferred windows use the original state without changing the file', () => 
   assert.equal(profile.forecast(profile.example, read, time).times[0].when.getTime(), time + 600000);
   assert.equal(profile.forecast(profile.example, read, time, { follow: false }).deferred, false);
   assert.ok(view({ Environment: lines.join(' ') + ' PROMO_TEST_MODE=1' }).reason);
+});
+
+test('interactive preview edits only its own example, with a private journal and clock', async () => {
+  const calls = [];
+  const real = new Proxy({}, { get: (_, property) => { calls.push(property); throw Error('real service'); } });
+  async function run(keys) {
+    const input = Readable.from([keys]);
+    const output = new PassThrough();
+    let result = '';
+    input.isTTY = output.isTTY = true;
+    output.on('data', data => { result += data; });
+    await main('--menu-preview', input, output, real, () => { throw Error('real clock'); });
+    return result;
+  }
+  const answer = await run('2\n07:30\n\n' + blank + 'применить\n\n1\n\n3\n\n4\n0\n');
+  assert.match(answer, /Пример обновлён/);
+  assert.match(answer, /В примере выбрано 07:30/);
+  assert.match(answer, /ПЛАН/);
+  assert.doesNotMatch(answer, /Перезапустится/);
+  const reopened = await run('3\n\n0\n');
+  assert.match(reopened, /Учебный режим/);
+  assert.doesNotMatch(reopened, /В примере выбрано|07:30/);
+  assert.deepEqual(calls, []);
 });

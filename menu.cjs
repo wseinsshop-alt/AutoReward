@@ -22,6 +22,22 @@ function demo() {
     eco: true, login: true, plan: profile.forecast(env, () => null, now) };
 }
 
+// Every interactive preview owns a private schedule and an empty journal.
+// The production service adapter is never called, even after confirmation.
+function playground() {
+  let view = { ...demo(), sandbox: true };
+  const events = ['Открыт пример. Реальный журнал не читается.'];
+  return {
+    snapshot: () => view,
+    journal: () => events.slice(-20).join('\n'),
+    apply(_, env) {
+      view = { ...view, env, plan: profile.forecast(env, () => null, view.now) };
+      const { time, zone, summary } = profile.settings(env);
+      events.push('В примере выбрано ' + time + ' · ' + zone + '. ' + summary);
+    },
+  };
+}
+
 function screen(output) {
   const size = output.columns || Number.parseInt(process.env.COLUMNS, 10) || 76;
   const width = Math.max(22, Math.min(68, size - 4));
@@ -55,6 +71,7 @@ function screen(output) {
     const { status, env, plan } = view;
     const { zone } = profile.settings(env);
     title(profile.name + (view.demo ? '   /   ПРИМЕР' : '   /   ОБЗОР'));
+    if (view.sandbox) line('Учебный режим · настройки сбросятся при выходе.', accent);
     const up = status.ActiveState === 'active';
     line((up ? '● ' : '○ ') + 'Служба ' + (states[status.ActiveState] || 'недоступна')
       + '  ·  автозапуск ' + (starts[status.UnitFileState] || 'неизвестен'), s => paint(s, up ? '1;32' : '1;33'));
@@ -117,20 +134,24 @@ async function edit(view, ask, ui, api, now) {
   ui.heading(next);
   ui.timeline(next, profile.preview(next, view.plan, date));
   if (profile.notice) ui.warn(profile.notice);
-  ui.warn(view.status.ActiveState === 'active'
+  if (view.sandbox) ui.line('Изменится только пример до выхода из меню.');
+  else ui.warn(view.status.ActiveState === 'active'
     ? 'Перезапустится только ' + profile.service + '. Профиль и режим сохранятся.'
     : 'Служба останется остановленной.');
   const answer = await ask('Для сохранения введите «применить»');
   if (answer !== 'применить') return ui.line('Отменено. Расписание не изменилось.');
   api.apply(view, next);
-  ui.line('✓ Расписание обновлено.');
+  ui.line(view.sandbox ? '✓ Пример обновлён. Служба не затронута.' : '✓ Расписание обновлено.');
 }
 
 async function main(mode, input = process.stdin, output = process.stdout, api = service, now = Date.now) {
   const ui = screen(output);
-  if (mode === '--menu-preview') return ui.render(demo(), true);
   if (mode === '--status') return ui.render(api.snapshot(), false);
-  if (mode !== '--menu') throw Error('Выберите --menu, --status или --menu-preview.');
+  if (mode === '--menu-preview') {
+    if (!input.isTTY || !output.isTTY) return ui.render(demo(), true);
+    api = playground();
+    now = () => api.snapshot().now;
+  } else if (mode !== '--menu') throw Error('Выберите --menu, --status или --menu-preview.');
   const rl = createInterface({ input, output, crlfDelay: Infinity });
   const lines = rl[Symbol.asyncIterator]();
   async function ask(label) {
