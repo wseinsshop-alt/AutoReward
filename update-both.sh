@@ -1,9 +1,22 @@
 #!/usr/bin/env bash
-# Update both existing installations without starting a browser login.
+# Update the pair, or retry only H1Reward after a partial upgrade.
 set -euo pipefail
 
 fail() { printf 'Ошибка — %s\n' "$*" >&2; exit 1; }
-[[ $EUID == 0 && $# == 0 ]] || fail 'Запустите sudo bash update-both.sh без параметров.'
+case "$#:${1:-}" in
+  0:) projects=(AutoReward H1Reward)
+      services=(rust404promo h1reward)
+      apps=(/opt/rust404-promo /opt/h1reward) ;;
+  1:--h1-only) projects=(H1Reward)
+      services=(h1reward)
+      apps=(/opt/h1reward) ;;
+  1:--help|1:-h)
+    printf '%s\n' 'sudo bash update-both.sh              Обновить обе службы' \
+      'sudo bash update-both.sh --h1-only    Обновить только H1Reward'
+    exit 0 ;;
+  *) fail 'Проверьте параметры. См. bash update-both.sh --help.' ;;
+esac
+[[ $EUID == 0 ]] || fail 'Запустите с правами root.'
 export GIT_TERMINAL_PROMPT=0
 exec 8>/run/reward-update.lock
 flock -n 8 || fail 'Уже идёт обновление.'
@@ -11,16 +24,13 @@ exec 9>/run/rust404promo-login.lock
 exec 10>/run/h1reward-login.lock
 if ! flock -n 9 || ! flock -n 10; then fail 'Завершите ручной вход и повторите команду.'; fi
 
-projects=(AutoReward H1Reward)
-services=(rust404promo h1reward)
-apps=(/opt/rust404-promo /opt/h1reward)
 for service in "${services[@]}"; do
   [[ -s /etc/systemd/system/$service.service ]] || fail "Сначала установите $service."
   [[ ! -f /var/lib/$service/login.enabled && ! -f /run/systemd/system/$service.service.d/90-test.conf ]] ||
     fail "Завершите ручной вход или тестовый режим $service."
 done
 
-# Fetch both revisions before restarting either service. Leave local edits alone.
+# Fetch selected revisions before restarting a service. Leave local edits alone.
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 sources=()
@@ -54,6 +64,6 @@ for app in "${apps[@]}"; do
   bash "$app/current/install.sh" --check || result=1
 done
 if (( result )); then
-  fail 'Обе установки завершены. Диагностика нашла ошибки, проверьте вывод выше.'
+  fail 'Обновление завершено. Диагностика нашла ошибки, проверьте вывод выше.'
 fi
-printf '\n  Обе службы обновлены. Меню открывается командой\n  sudo bash /opt/rust404-promo/current/install.sh --menu\n'
+printf '\n  Проверка пройдена. Меню открывается командой\n  sudo bash %s/current/install.sh --menu\n' "${apps[0]}"
