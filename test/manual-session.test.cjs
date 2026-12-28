@@ -41,7 +41,11 @@ test('manual lease requires the same PID and process start time', () => {
   assert.equal(alive(lease, reader(lease, 'invalid')), false);
 });
 
-test('manual browser closes when its SSH owner disappears', { timeout: 2000 }, async () => {
+test('manual browser closes when its SSH owner disappears', { timeout: 2000 }, async t => {
+  // Capture the lifecycle messages in-process. On Node 22 the test runner can
+  // misread interleaved stdout and the final test event on its IPC stream.
+  const messages = [];
+  t.mock.method(console, 'log', line => messages.push(line));
   const browser = new EventEmitter();
   let checks = 0;
   let closed = false;
@@ -54,4 +58,7 @@ test('manual browser closes when its SSH owner disappears', { timeout: 2000 }, a
   assert.equal(navigated, true);
   assert.equal(closed, true);
   assert.ok(checks >= 2);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /автоматические действия приостановлены/);
+  assert.match(messages[1], /Возврат к автоматическому режиму/);
 });
