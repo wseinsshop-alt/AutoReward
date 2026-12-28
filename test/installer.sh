@@ -19,6 +19,12 @@ preview=$(COLUMNS=80 bash install.sh --preview)
 [[ $preview != *$'\033'* ]]
 bash -n vnc-login.sh
 bash -n start.sh
+[[ $help == *--menu* && $help == *--status* ]]
+menu_script="$PWD/install.sh"
+menu=$(cd / && COLUMNS=28 bash "$menu_script" --menu-preview)
+[[ $menu == *'ПРИМЕР'* && $menu == *'Изменить расписание'* && $menu != *$'\033'* ]]
+while IFS= read -r line; do [[ ${#line} -le 28 ]]; done <<<"$menu"
+if bash install.sh --menu --yes >/dev/null 2>&1; then exit 1; fi
 launcher="$PWD/start.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

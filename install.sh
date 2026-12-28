@@ -133,6 +133,7 @@ task() {
 
 commands() {
   section 'Управление на VPS'
+  printf '  sudo bash %s/current/install.sh --menu\n' "$app_dir"
   printf '  sudo bash %s/current/install.sh --check\n' "$app_dir"
   printf '  %s\n' 'sudo systemctl status rust404promo --no-pager' \
     'sudo journalctl -u rust404promo -n 30 -f'
@@ -277,8 +278,19 @@ case "${1:-}" in
     preview_plan
     next_steps
     exit 0 ;;
+  --menu|--status|--menu-preview)
+    menu_node="$node_dir/bin/node"
+    if [[ $1 == --menu-preview ]]; then
+      if [[ ! -x $menu_node ]]; then menu_node=node; fi
+    elif [[ $EUID != 0 || ! -x $menu_node ]]; then
+      fail 'После установки запустите меню на VPS через sudo bash install.sh --menu.'
+    fi
+    exec "$menu_node" "$source_dir/menu.cjs" "$1" ;;
   --help|-h)
     printf '%s\n' 'AutoReward  /  Промокод 404 Rust' '  sudo bash install.sh [--test]' '  --test  Проверка каждые две минуты. Возможен реальный клик.' \
+      '  sudo bash install.sh --menu  Обзор, журнал и настройка расписания' \
+      '  sudo bash install.sh --status  Сводка без изменений' \
+      '  bash install.sh --menu-preview  Пример меню без доступа к службе' \
       '  bash install.sh --preview    Пример без установки и без root' \
       '  sudo bash install.sh --yes   Установить с сохранёнными настройками или значениями по умолчанию' \
       '  sudo bash install.sh --check Диагностика без запуска браузера и получения бонуса' \
@@ -311,7 +323,7 @@ case "$(uname -m)" in
   *) fail 'Поддерживаются процессоры x86_64 и aarch64.' ;;
 esac
 
-app_files=(install.sh slot.cjs index.cjs schedule.cjs followup.cjs package.json package-lock.json vnc-login.sh start.sh)
+app_files=(install.sh menu.cjs menu-service.cjs menu-plan.cjs slot.cjs index.cjs schedule.cjs followup.cjs package.json package-lock.json vnc-login.sh start.sh)
 for file in "${app_files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "В каталоге проекта нет $file."
 done
