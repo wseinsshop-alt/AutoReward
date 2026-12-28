@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export NO_COLOR=1 LC_ALL=C.UTF-8
 bash -n install.sh
+bash -n update-both.sh
 grep -Fq 'flock -w 900 7' install.sh
 grep -Fq 'executablePath: chromium.executablePath()' install.sh
 grep -Fq 'web_port=6080' vnc-login.sh
@@ -74,6 +75,67 @@ done <<<"$compact"
   }
   chromium_dependencies mock_nested
   grep -Fq "chromium_dependencies" install.sh
+)
+
+# Exercise the public CLI without connecting to the host's systemd.
+(
+  mock_dir=$(mktemp -d)
+  trap 'rm -rf -- "$mock_dir"' EXIT
+  export PATH="$mock_dir:$PATH"
+  cat > "$mock_dir/systemctl" <<'STUB'
+#!/usr/bin/env bash
+[[ $2 == *.service ]] || exit 91
+case $1 in
+  is-active) echo "${MOCK_STATE:-active}" ;;
+  is-enabled) echo enabled ;;
+  start|restart|stop) echo "action $*" ;;
+  *) exit 92 ;;
+esac
+STUB
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "logs $*"' > "$mock_dir/journalctl"
+  chmod +x "$mock_dir/"*
+  [[ $(bash install.sh --status) == *'rust404promo.service'*'active'*'enabled'* ]]
+  if MOCK_STATE=inactive bash install.sh --status >/dev/null; then exit 1; fi
+  [[ $(bash install.sh --logs) == 'logs -u rust404promo.service -n 50 --no-pager' ]]
+  for verb in start stop restart; do
+    [[ $(bash install.sh "--$verb") == "action $verb rust404promo.service" ]]
+  done
+  if bash install.sh --stop --start >/dev/null 2>&1; then exit 1; fi
+  switched=$(printf '6\n2\n2\n0\n' | bash install.sh --menu)
+  [[ $switched == *'logs -u h1reward.service -n 50 --no-pager'* ]]
+  result=$(printf '4\nno\n5\nда\n0\n' | bash install.sh --menu)
+  [[ $result != *'action stop'* && $result == *'action restart rust404promo.service'* ]]
+)
+
+(
+  # Test diagnostics with simulated transport and systemd responses.
+  source <(sed -n '/^check_https() {$/,/^}$/p; /^check_schedule() {$/,/^}$/p' install.sh)
+  done_message() { echo "$1"; }
+  curl() { echo "$http"; return "${transport:-0}"; }
+  http=200
+  check_https https://example.invalid >/dev/null
+  http=403
+  if check_https https://example.invalid >/dev/null; then exit 1; fi
+  for http in 401 403; do
+    output=$(check_https 'https://store.404rust.ru/api/portal/session?project=vanilla2x')
+    [[ $output == *'без профиля'* && $output != *DNS* ]]
+  done
+  http=500
+  if check_https https://example.invalid >/dev/null; then exit 1; fi
+  for transport in 6 7 28 60; do
+    if msg=$(check_https https://example.invalid); then exit 1; fi
+    if [[ $transport == 6 ]]; then [[ $msg == *DNS* ]]; else [[ $msg != *DNS* ]]; fi
+  done
+  service=example
+  unit_path=$(mktemp)
+  trap 'rm -f -- "$unit_path"' EXIT
+  printf 'Environment=%s\n' PROMO_HOUR=19 PROMO_MINUTE=30 PROMO_TIME_ZONE=Europe/Moscow PROMO_WINDOW_MINUTES=10 PROMO_INTERVAL_MINUTES=2 > "$unit_path"
+  systemctl() { echo "$mock_settings"; }
+  mock_settings="$(sed 's/^Environment=//' "$unit_path" | tr '\n' ' ')OTHER=private"
+  output=$(check_schedule)
+  [[ $output != *private* && $output == *'PROMO_HOUR=19'* ]]
+  mock_settings=${mock_settings/PROMO_HOUR=19/PROMO_HOUR=05}
+  if check_schedule >/dev/null; then exit 1; fi
 )
 
 echo 'AutoReward · проверка установщика пройдена'
