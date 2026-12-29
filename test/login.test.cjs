@@ -78,7 +78,8 @@ async function fixture(t) {
 test('last viewer leaves, reconnect resets grace, SSH remains open', {timeout: 16000}, async t => {
   const f = await fixture(t);
   const a = f.launch(false);
-  await a.until(/Подключение готово/);
+  // The earlier instruction also contains “Подключение готово”, before the marker exists.
+  await a.until(/3\/3 · Подключение готово/);
   const b = f.launch(true);
   assert.equal((await b.done)[0], 1);
   assert.ok(fs.existsSync(f.marker));
@@ -100,7 +101,7 @@ for (const [signal, code] of [['SIGHUP',129],['SIGINT',130],['SIGTERM',143],['EO
   test('TigerVNC cleanup on ' + signal, {timeout: 10000}, async t => {
     const f = await fixture(t);
     const a = f.launch(true);
-    await a.until(/Подключение готово/);
+    await a.until(/3\/3 · Подключение готово/);
     if (signal === 'EOF') a.child.stdin.end();
     else a.child.kill(signal);
     assert.equal((await a.done)[0], code);

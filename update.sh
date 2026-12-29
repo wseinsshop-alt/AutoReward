@@ -25,7 +25,7 @@ marker=/opt/rust404-promo/updated-revision
 for script in install.sh update.sh start.sh vnc-login.sh; do
   bash -n "$script"
 done
-for script in index.cjs schedule.cjs followup.cjs slot.cjs; do
+for script in index.cjs menu.cjs menu-service.cjs menu-plan.cjs schedule.cjs followup.cjs slot.cjs; do
   /opt/rust404-node/bin/node --check "$script"
 done
 

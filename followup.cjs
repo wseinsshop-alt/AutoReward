@@ -14,12 +14,12 @@ function nextMinute(text) {
   return time - 3 * 3600000 + 60000;
 }
 
-function withFollowUp(plan, file = 'next-check.json') {
+function withFollowUp(plan, file = 'next-check.json', read = fs.readFileSync) {
   if (plan.testMode || process.env.PROMO_FOLLOW_NEXT === '0') return plan;
   const key = [plan.timeZone, plan.time, plan.duration, plan.interval].join('/');
   let extra;
   try {
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const saved = JSON.parse(read(file, 'utf8'));
     if (saved?.key === key && valid(saved)) extra = saved;
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn('Не удалось прочитать время повтора. Использую обычное расписание.');
